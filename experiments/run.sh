@@ -30,7 +30,7 @@ py() { podman run --rm --network $n -v "$PWD:/work:z" -v "$PWD/$run/pki:/run/pki
     -e ADMIN_DSN="host=db dbname=demo user=postgres password=$admin" -e EMQX_API_SECRET="$api" \
     $img python -m pytest -q -p no:cacheprovider "$@"; }
 s=0
-py experiments/test_broker.py "$@" || s=1
+py experiments/test_schema.py experiments/test_broker.py "$@" || s=1
 podman stop -t 2 $n-db >/dev/null
 py experiments/test_db_down.py || s=1
 [ $s = 0 ] || podman logs $n-emqx 2>&1 | grep -iE 'error|warn' | cut -c1-400 | tail -12

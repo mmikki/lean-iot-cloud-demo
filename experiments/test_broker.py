@@ -1,5 +1,6 @@
 """docs/architecture.md, section 7: experiments 1 to 3, on the real EMQX and
 PostgreSQL."""
+import json
 import os
 import ssl
 
@@ -110,3 +111,33 @@ def test_blocked_is_refused_at_the_next_connection_and_can_be_undone(db):
     back = Client("device-SN-3")
     assert back.connected == 0
     back.close()
+
+
+def test_the_worker_sees_who_comes_and_goes_and_a_clone(db):
+    w = worker()
+    assert w.sub("$SYS/brokers/+/clients/#")
+    seen = []
+
+    def wait_for(what, reason=None):
+        while (m := w.got(5)) is not None:
+            body = json.loads(m[1])
+            seen.append((m[0].rsplit("/", 2)[1:], body.get("reason")))
+            if seen[-1] == (["SN-1", what], reason):
+                return body
+        raise AssertionError((what, reason, seen))
+
+    first = Client("device-SN-1")
+    body = wait_for("connected")
+    assert body["username"] == "SN-1"
+    clone = Client("device-SN-1")               # the same identity, from elsewhere
+    assert first.event("disconnect") == 0x8E    # session taken over: both sides are told
+    try:
+        wait_for("disconnected", "discarded")
+    finally:
+        print("events:", seen, body)
+        first.c.loop_stop()
+    clone.close()
+    wait_for("disconnected", "normal")
+    d = Client("device-SN-2")
+    assert not d.sub("$SYS/brokers/+/clients/#")
+    d.close(), w.close()

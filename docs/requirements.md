@@ -1,7 +1,8 @@
 # Requirements
 
-Status: draft of 2026-12-24, for the owner's review. The scope in section 2
-is agreed; the numbered requirements are proposals.
+Status: scope and the answers in section 5 agreed by the owner on 2026-12-24.
+The numbered requirements are the plan for the first version, which is
+steps 1 to 3.
 
 ## 1. Purpose
 
@@ -43,6 +44,9 @@ Each step ends with something that can be shown.
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
 | **4. Later, each when wanted** | Software updates, the firmware in QEMU, an example of telemetry leaving for an analytics platform, AWS IoT Core |
+
+**The first version is steps 1 to 3.** It is developed in a local repository until
+then; publishing it is the owner's decision.
 
 In step 1 the reference application's telemetry is off until its
 configuration turns it on. So step 1 sends one fixed configuration, and
@@ -114,11 +118,12 @@ M: must. S: should.
 | EVD-2 | M | 1 | A table links each duty in the cloud guide's section 1 to its code and its test, or says that the demo doesn't do it. |
 | EVD-3 | M | 1 | Attacks have tests: a device that publishes as another, skips its release, or calls itself the back end. |
 
-## 5. Open questions
+## 5. Agreed by the owner on 2026-12-24
 
-| # | Question | Proposal |
-|---|---|---|
-| Q-1 | The repository's name? | `lean-iot-cloud-demo`. "Demo" in the name is itself a warning |
-| Q-2 | Which client release does it start from? | 0.5.0, once it is out |
-| Q-3 | How is it started? | A Compose file, as most integrators know it, tested with Podman. It needs `podman-compose` or Docker Compose, which the owner's computer doesn't have yet |
-| Q-4 | Which licence? | Apache 2.0, as the client has. It covers this code only, not EMQX |
+| Question | Answer |
+|---|---|
+| Name | `lean-iot-cloud-demo`: "demo" in the name is itself a warning |
+| The client | Release 0.5.0, pinned |
+| Start | A Compose file, tested with Podman |
+| Licence | Apache 2.0. It covers this code only, not EMQX |
+| Way of working | The APIs, the data model and the architecture first. Then local work until the first version is ready |

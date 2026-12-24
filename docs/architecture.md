@@ -1,6 +1,10 @@
 # Architecture
 
-Status: draft of 2026-12-24, for the owner's review.
+Status: designed on 2026-12-24. The experiments in section 7 have been run.
+
+Its two contracts are [api/openapi.yaml](../api/openapi.yaml), for operators and
+programs, and the client's own `api/` directory, for devices. The data is in
+[data-model.md](data-model.md).
 
 ## 1. The parts
 
@@ -38,19 +42,23 @@ flowchart LR
 Web and worker are the same Python project, but separate processes with
 separate database users. Somebody who breaks into the web part, which is
 the most exposed, gets no connection to the devices. They could still write
-requests, so the release request is a database permission of its own.
+requests in an operator's name: [data-model.md](data-model.md), section 5, says
+what that means for production.
 
 ## 2. Main decisions
 
 | # | Decision | Why | Instead of |
 |---|---|---|---|
 | A-1 | Our own worker takes messages from the broker | "Store, then answer" is the heart of the design. In our code it can be read and tested, and moved to another broker | EMQX's rule engine writing to the database |
-| A-2 | EMQX reads its access rules from a PostgreSQL view | Released or not is one row, so the rule and what the operator sees can't differ | Rule files, or a copy of the rules in EMQX |
+| A-2 | EMQX reads its access rules from a PostgreSQL function | Released or not is one row, so the rule and what the operator sees can't differ | Rule files, or a copy of the rules in EMQX |
 | A-3 | EMQX, not Mosquitto | It can shut out one device by itself. Mosquitto needs something in front of it for that | Mosquitto, which is open source |
 | A-4 | Telemetry goes through one small interface to tables of its own | It is the part most integrators will replace | Telemetry joined with the platform's tables |
 | A-5 | Plain PostgreSQL for the demo's telemetry | One database to run, and enough for a demo | A time-series database |
 | A-6 | The broker's commands (end a session, shut out) are behind one small adapter | EMQX's API is then in one file, and AWS IoT Core could be another | Calls to EMQX spread through the code |
-| A-7 | Web pages made on the server, with little JavaScript | Nothing to build, and easy to read | A separate front-end application |
+| A-7 | The reconciliation is the client's proof of concept, copied unchanged | It is proven by its own tests, and a test compares the copy with the client's release | Writing it again |
+| A-8 | No table of outgoing messages | Every answer to a device is one that it asks for again | An outbox |
+| A-9 | The worker checks each request a second time | A request can wait while the device or the operator's rights change | Trusting the web part |
+| A-10 | Web pages made on the server, with little JavaScript | Nothing to build, and easy to read | A separate front-end application |
 
 ## 3. A device's first connection
 
@@ -71,7 +79,6 @@ sequenceDiagram
     R->>P: release (through the web part)
     P-->>W: a request is waiting
     W->>P: widen the access rules
-    W->>B: clear the device's cached rules
     D->>W: the same registration, asked again
     W->>D: stored
     Note over D: its gate opens
@@ -92,35 +99,30 @@ deleted, not only disconnected.
 
 ## 4. The database
 
-| Schema | Tables |
-|---|---|
-| `platform` | `device`, `registration`, `access` (limited or released), `command`, `config_desired`, `config_reported`, `content`, `alarm`, `operator`, `audit` |
-| `telemetry` | `reading`: device, time, name, value |
-
-- **No foreign key crosses the two schemas.** The serial number is the only
-  link, so telemetry can move out.
-- **EMQX's own database user** may read one view, `device_rules`, and
-  nothing else.
-- **The audit table can only be added to,** by either process.
-- **Requests from the web part are rows,** which the worker takes in order.
-  A restart loses none.
+[data-model.md](data-model.md) describes it.
 
 ## 5. What must be set in EMQX
 
-Its defaults aren't safe for this, and each line gets a test:
+Its defaults aren't safe for this. [broker/emqx.conf](../broker/emqx.conf) has
+the settings, and the experiments test each:
 
 | Setting | Why |
 |---|---|
-| Client certificate required, from the manufacturer's CA only | ACC-2 |
-| User name and client ID taken from the certificate | ACC-2 |
-| No matching rule: deny. The default is allow | ACC-4 |
-| A failing rules database: deny | ACC-4 |
-| The built-in rules file removed: it ends by allowing everything | ACC-4 |
-| The back end's listener on the internal network, with its own CA, and its rights tied to that listener | ACC-5 |
-| The dashboard not published, its first password made at the first start | DEMO-5 |
+| `EMQX_SECURITY_PROFILE=hardened` | Failures deny, and default passwords are refused. The default profile is the older, looser one |
+| `authorization.no_match = deny` | The default is allow |
+| `authorization.sources`: only PostgreSQL | The built-in rules file allows everything at its end, in the looser profile |
+| `authorization.cache` and `node_cache`: off | **Two caches, both on by default.** With the second still on, a device kept its old rights after a hold, and kept them even with the database stopped. The entries live a minute |
+| Two listeners, each with its own CA and zone | The rules function gets the zone, which a client can't choose. A device whose certificate says `worker` is still a device |
+| User name and client ID from the certificate | A client can't name itself |
+| `sys_event_messages` for clients | The worker sees who comes and goes. A clone shows as a session `discarded` |
+| REST API with a key made at the first start | Not published to the host |
 
 EMQX reads the certificate's common name, not its serialNumber, so the
 demo factory puts the serial number in both.
+
+**With caches off, every message costs a database query.** That suits a
+demo. Production needs the caches, and then a hold must also clear them:
+[production.md](production.md), section 3.
 
 ## 6. The telemetry interface
 
@@ -133,12 +135,15 @@ The demo has one implementation, for PostgreSQL. In production the data
 would more likely not pass through this worker at all, but go from the
 broker to a stream or to object storage: production.md, section 4.
 
-## 7. To prove first
+## 7. Proven by experiment
 
-Before building on them, each with a small experiment:
+Run on 2026-12-24 with EMQX 6.3.3 and PostgreSQL 18, by `experiments/run.sh`
+and `experiments/poc.sh`:
 
-1. EMQX takes its rules from the view, and denies when PostgreSQL is stopped.
-2. A device certificate named like the back end gets none of its rights.
-3. Release, hold and shut out act on a connected device as section 3 says.
-4. The proof of concept's reconciliation code can keep its state in
-   PostgreSQL without being rewritten.
+| # | Question | Answer |
+|---|---|---|
+| 1 | Does EMQX take its rules from the function, at once, and deny when PostgreSQL is stopped? | Yes, once both caches are off |
+| 2 | Can a device named like the back end, or `#`, get more than its own rights? | No |
+| 3 | Do release, hold and block act on a connected device? | Yes. Ending the session also ends its subscriptions. A blocked device is refused with a reason code (0x8A), so it backs off |
+| 4 | Can the reconciliation keep its state in PostgreSQL, unchanged? | Yes. All 368 of its own scenarios pass, with 63,633 operations each saved to PostgreSQL and loaded back, 300 random runs with lost messages among them |
+| 5 | Does the worker see connections, and a clone? | Yes |

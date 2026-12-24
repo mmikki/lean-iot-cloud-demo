@@ -1,6 +1,6 @@
 # lean-iot-cloud-demo
 
-*Working name. Draft for the owner's review: nothing is built yet.*
+*In development: designed, with its main risks tested. It can't be started yet.*
 
 > **For demonstration only. Don't run this in production.**
 >
@@ -21,4 +21,6 @@ device.
 |---|---|
 | [docs/requirements.md](docs/requirements.md) | What the demo must do, and in which order |
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
+| [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
+| [api/openapi.yaml](api/openapi.yaml) | The web API |
 | [docs/production.md](docs/production.md) | What an integrator must decide before production |

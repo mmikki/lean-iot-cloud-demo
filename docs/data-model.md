@@ -1,0 +1,146 @@
+# Data model
+
+Status: designed and tested on 2026-12-24. The tables themselves, with
+every column and permission, are in [db/schema.sql](../db/schema.sql). This
+page says what they mean and why they are so.
+
+> **For demonstration only.** In production, PostgreSQL may well stay for the
+> `platform` part. The `telemetry` part usually moves to an analytics
+> platform ([production.md](production.md), section 4).
+
+## 1. Three schemas
+
+| Schema | Holds | Read and written by |
+|---|---|---|
+| `platform` | Devices, what is decided about them, and who decided | The worker and the web part |
+| `telemetry` | Readings | The worker writes, the web part reads |
+| `broker` | One function: what may this client do? | EMQX, and nothing else |
+
+`telemetry` doesn't refer to `platform`. The serial number is the only link,
+so the readings can move elsewhere without changing the rest.
+
+## 2. The tables
+
+```mermaid
+erDiagram
+    device ||--o{ registration : "sends"
+    device ||--o{ request : "is asked for"
+    device ||--o{ command : "gets"
+    device ||--o{ config_domain : "has"
+    device ||--o{ config_life : "has had"
+    config_domain ||--o{ config_base : "was given"
+    config_domain }o--o| config_content : "shall have"
+    config_life ||--o{ config_edit : "tells of"
+    operator ||--o{ request : "asks"
+    operator ||--o{ command : "sends"
+    operator ||--o{ session : "is signed in by"
+    device {
+        serial serial PK
+        boolean expected
+        access access "limited, released, blocked"
+        boolean online
+    }
+    registration {
+        text req "unique for the device"
+        jsonb body
+        text answer "stored, hold, refused"
+    }
+    request {
+        kind kind "release, hold, block, ..."
+        text state "waiting, done, failed"
+    }
+    command {
+        uuid id
+        jsonb body
+        text state "waiting, sent, answered, expired"
+        timestamptz expires_at
+    }
+    config_domain {
+        text domain
+        text status
+        jsonb reported
+        bytea desired_hash
+        bigint pending_n
+    }
+```
+
+Beside them, with no lines drawn: `alarm`, what people must see; `audit`,
+who did what; `worker`, its sign of life; and `telemetry.reading`.
+
+## 3. A device's access
+
+```mermaid
+stateDiagram-v2
+    [*] --> limited: first seen, or told of by the factory
+    limited --> released: release
+    released --> limited: hold
+    limited --> blocked: block
+    released --> blocked: block
+    blocked --> limited: unblock
+```
+
+- **`device.access` is the one truth.** EMQX reads it through
+  `broker.rules()` at each publish and subscription.
+- **Leaving `blocked` leads to `limited`,** never straight back to `released`.
+- **EMQX's ban list is a copy** of the blocked devices, so that they are
+  refused at the connection. The worker compares the two at its start, and
+  the database wins.
+- **A device the database doesn't know is limited too:** it may register,
+  which is how we learn of it.
+
+## 4. Configuration
+
+The logic is the client's proof of concept, unchanged, in `recon/`. It works on
+one device's record in memory. The tables hold that record:
+
+| In the proof of concept | Here |
+|---|---|
+| What the device last reported, and its status | `config_domain`: `reported`, `status`, `seq` |
+| What we want it to have | `config_domain`: `desired_schema`, `desired_hash` |
+| The change on its way | `config_domain`: `pending_n`, `pending_expect`, `pending_msg` |
+| What each change number stood for | `config_base` |
+| The contents, each stored once for the whole fleet | `config_content`, by hash |
+| The storage's lives, and local edits | `config_life`, `config_edit` |
+
+**`base_known` keeps two cases apart** that look alike: no record because the
+factory left the domain empty, and records that we lost. The first is in
+order, and the second needs a person.
+
+## 5. Rules the database keeps
+
+Not only the code: a mistake in the code can't break these.
+
+| Rule | How |
+|---|---|
+| No serial number can hold `+`, `#` or `/`, which would widen a topic | The type `platform.serial`, and again in `broker.rules()` |
+| A resent registration is stored once | Unique device and `req` |
+| Only an operator with `release` can ask for a release, a block or an unblock | A trigger |
+| One open alarm for each device and kind, counted | A unique index |
+| The audit can't be changed or deleted by the worker or the web part | They have no permission to |
+| The web part can't change a device's access | It may only add a request |
+| EMQX's user sees no table | It may call one function |
+
+**What this doesn't stop:** somebody who controls the web process can act as
+any operator, because the web part tells the database who is asking. A
+production system needs a stronger tie, such as the identity provider's
+signed token checked by whoever does the work.
+
+## 6. How the worker writes
+
+1. Each message from a device is handled in **one transaction**, which begins
+   by locking the device's row. So one device has one writer, and its
+   messages stay in order.
+2. The answer goes out **after the commit**. If the worker dies between the
+   two, the device asks again, and gets the answer then. So no table of
+   outgoing messages is needed.
+3. Commands are different, since the device doesn't ask for them. Their row
+   says when to try next.
+
+## 7. How long it is kept
+
+| What | Kept |
+|---|---|
+| Readings | 7 days, a setting |
+| Registrations | The newest 20 for each device |
+| Answered and expired commands, closed alarms | 30 days |
+| Audit | Not deleted by the demo |

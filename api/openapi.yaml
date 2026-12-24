@@ -1,0 +1,447 @@
+openapi: 3.1.0
+info:
+  title: lean-iot-cloud-demo
+  version: 0.1.0
+  license: { name: Apache 2.0, identifier: Apache-2.0 }
+  description: |
+    **For demonstration only. Not for production.** See docs/production.md.
+
+    What an operator, or a program for one, can ask of the demo cloud. The
+    device's side is another contract: the client's `api/` directory.
+
+    Three rules hold everywhere:
+    - **Anything that must reach a device or the broker is asked for, not
+      done:** the answer is 202 and a request or command to follow. The
+      worker does it, and may fail.
+    - **Two authorities.** `operate`: commands, configuration, hold.
+      `release`: release, shut out, let in again. An operator may have both.
+    - **What a device sent is untrusted text,** passed on as it came. A page
+      that shows it must escape it.
+servers: [{ url: /api/v1 }]
+security: [{ session: [], csrf: [] }]
+tags:
+  - { name: session }
+  - { name: devices }
+  - { name: access, description: Who may do what at the broker }
+  - { name: commands }
+  - { name: configuration, description: The reconciled model (step 2) }
+  - { name: telemetry }
+  - { name: oversight }
+
+paths:
+  /session:
+    post:
+      tags: [session]
+      operationId: signIn
+      summary: Sign in. Sets the session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              additionalProperties: false
+              properties:
+                name: { type: string, maxLength: 32 }
+                password: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Signed in, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [session]
+      operationId: whoAmI
+      summary: Who is signed in
+      responses:
+        '200': { description: The session, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [session]
+      operationId: signOut
+      summary: Sign out
+      responses:
+        '204': { description: Signed out }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: Every device that has ever connected, or that the factory told of
+      parameters:
+        - { name: access, in: query, schema: { $ref: '#/components/schemas/Access' } }
+        - { name: after, in: query, description: The last serial number of the page before, schema: { $ref: '#/components/schemas/Serial' } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: By serial number
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Device' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /devices/{serial}:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    get:
+      tags: [devices]
+      operationId: getDevice
+      summary: One device, with its newest registration
+      responses:
+        '200': { description: The device, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceDetail' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /devices/{serial}/access:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    post:
+      tags: [access]
+      operationId: changeAccess
+      summary: Release, hold, shut out, or let in again
+      description: |
+        `hold` needs `operate`; the others need `release`. None can do
+        anything that can't be undone. A device that is let in again is
+        limited, and must be released.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reason]
+              additionalProperties: false
+              properties:
+                action: { enum: [release, hold, block, unblock] }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses: &asked
+        '202': { description: Asked for, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /requests/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    get:
+      tags: [access, configuration]
+      operationId: getRequest
+      summary: What became of a request
+      responses:
+        '200': { description: The request, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /devices/{serial}/commands:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    get:
+      tags: [commands]
+      operationId: listCommands
+      summary: Its commands, the newest first
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200':
+          description: Commands
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Command' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [commands]
+      operationId: sendCommand
+      summary: Send a command
+      description: |
+        It goes once the device is released and registered, and again with the
+        same ID until the device answers or it expires. A held device gets
+        none: the command waits, and may expire.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [do]
+              description: "What the client's reference application takes: `ping`, and `led` with `on`."
+              properties:
+                do: { type: string, pattern: '^[A-Za-z0-9._:-]{1,32}$' }
+                on: { type: boolean }
+                expires_in_s: { type: integer, minimum: 1, maximum: 86400, default: 60 }
+              additionalProperties: false
+      responses:
+        '202': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/Command' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /devices/{serial}/config:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    get:
+      tags: [configuration]
+      operationId: getConfig
+      summary: Each domain, as wanted and as reported
+      responses:
+        '200':
+          description: By domain
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ConfigDomain' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /devices/{serial}/config/{domain}:
+    parameters:
+      - $ref: '#/components/parameters/Serial'
+      - $ref: '#/components/parameters/Domain'
+    put:
+      tags: [configuration]
+      operationId: configure
+      summary: What the device shall have in this domain, the whole of it
+      description: A setting left out is off, not a default. Refused if it is larger than the device says it takes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [schema, content]
+              additionalProperties: false
+              properties:
+                schema: { type: integer, minimum: 1 }
+                content: { type: object }
+      responses: *asked
+
+  /devices/{serial}/config/{domain}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/Serial'
+      - $ref: '#/components/parameters/Domain'
+    post:
+      tags: [configuration]
+      operationId: resolve
+      summary: Decide about a local edit, a conflict or a rejected change
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [how, reported]
+              additionalProperties: false
+              properties:
+                how:
+                  enum: [adopt, revert, replace]
+                  description: "adopt: keep the device's content. revert: put ours back. replace: a new one, in `content`."
+                reported:
+                  $ref: '#/components/schemas/Counts'
+                  description: The counts the operator saw. If the device has moved on since, the request fails.
+                content: { type: object }
+              if: { properties: { how: { const: replace } } }
+              then: { required: [content] }
+      responses: *asked
+
+  /devices/{serial}/telemetry:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    get:
+      tags: [telemetry]
+      operationId: getTelemetry
+      summary: One reading over time, thinned out for a chart
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string, maxLength: 32 } }
+        - { name: minutes, in: query, schema: { type: integer, minimum: 1, maximum: 10080, default: 60 } }
+        - { name: points, in: query, description: At most this many, schema: { type: integer, minimum: 1, maximum: 1000, default: 300 } }
+      responses:
+        '200': { description: The series, content: { application/json: { schema: { $ref: '#/components/schemas/Series' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /alarms:
+    get:
+      tags: [oversight]
+      operationId: listAlarms
+      summary: Alarms, the open ones unless asked otherwise
+      parameters:
+        - { name: all, in: query, schema: { type: boolean, default: false } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: The newest first
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Alarm' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /alarms/{id}/close:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      tags: [oversight]
+      operationId: closeAlarm
+      summary: Seen and dealt with. It opens anew if it happens again
+      responses:
+        '200': { description: Closed, content: { application/json: { schema: { $ref: '#/components/schemas/Alarm' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /audit:
+    get:
+      tags: [oversight]
+      operationId: listAudit
+      summary: Who did what, the newest first
+      parameters:
+        - { name: serial, in: query, schema: { $ref: '#/components/schemas/Serial' } }
+        - { name: before, in: query, description: The last ID of the page before, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Entries
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /health:
+    get:
+      tags: [oversight]
+      operationId: health
+      summary: Whether the demo works, for the start command
+      security: []
+      responses:
+        '200': &healthy { description: Working, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+        '503': *healthy
+
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: session, description: 'HttpOnly, SameSite=Strict' }
+    csrf: { type: apiKey, in: header, name: X-CSRF-Token, description: The session's `csrf`. Needed for everything but GET }
+  parameters:
+    Serial: { name: serial, in: path, required: true, schema: { $ref: '#/components/schemas/Serial' } }
+    Domain: { name: domain, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,31}$' } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+  responses:
+    Error:
+      description: Why not
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties: { error: { type: string } }
+  schemas:
+    Serial: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$' }
+    Time: { type: string, format: date-time }
+    Access:
+      enum: [limited, released, blocked]
+      description: "limited: registers, takes configuration and maintenance, nothing else. Every device starts so, and a hold returns it there."
+    Session:
+      type: object
+      required: [name, can_operate, can_release, csrf, expires_at]
+      properties:
+        name: { type: string }
+        can_operate: { type: boolean }
+        can_release: { type: boolean }
+        csrf: { type: string }
+        expires_at: { $ref: '#/components/schemas/Time' }
+    Device:
+      type: object
+      required: [serial, expected, access, access_reason, access_at, online, seen_at, alarms]
+      properties:
+        serial: { $ref: '#/components/schemas/Serial' }
+        expected: { type: boolean, description: 'false: the factory never told us of it' }
+        access: { $ref: '#/components/schemas/Access' }
+        access_reason: { type: string }
+        access_at: { $ref: '#/components/schemas/Time' }
+        online: { type: boolean }
+        seen_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        alarms: { type: integer, description: How many are open }
+    DeviceDetail:
+      allOf:
+        - $ref: '#/components/schemas/Device'
+        - type: object
+          required: [registration]
+          properties:
+            registration:
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [req, body, received_at, answer, answered_at]
+                  properties:
+                    req: { type: string }
+                    body: { type: object, description: 'As the device sent it: untrusted' }
+                    received_at: { $ref: '#/components/schemas/Time' }
+                    answer: { enum: [stored, hold, refused] }
+                    answered_at: { $ref: '#/components/schemas/Time' }
+    Request:
+      type: object
+      required: [id, kind, serial, requested_by, requested_at, state, result]
+      properties:
+        id: { type: integer }
+        kind: { enum: [release, hold, block, unblock, configure, resolve] }
+        serial: { $ref: '#/components/schemas/Serial' }
+        requested_by: { type: string }
+        requested_at: { $ref: '#/components/schemas/Time' }
+        state: { enum: [waiting, done, failed] }
+        result: { type: [string, 'null'], description: Why it failed }
+    Command:
+      type: object
+      required: [id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at]
+      properties:
+        id: { type: string, format: uuid }
+        body: { type: object }
+        created_by: { type: string }
+        created_at: { $ref: '#/components/schemas/Time' }
+        expires_at: { $ref: '#/components/schemas/Time' }
+        state: { enum: [waiting, sent, answered, expired] }
+        attempts: { type: integer }
+        answer: { type: [object, 'null'], description: 'As the device sent it: untrusted' }
+        answered_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+    Counts:
+      type: array
+      items: { type: integer, minimum: 0 }
+      minItems: 2
+      maxItems: 2
+      description: "[n, e]: the cloud's changes applied, and the local edits since"
+    ConfigDomain:
+      type: object
+      required: [domain, status, schema, reported, content, desired]
+      properties:
+        domain: { type: string }
+        status: { enum: [ok, drifted, conflict, unknown_base, rejected, fetching, pending, over_limit, null] }
+        schema: { type: [integer, 'null'] }
+        reported: { oneOf: [{ $ref: '#/components/schemas/Counts' }, { type: 'null' }] }
+        content: { type: [object, 'null'], description: "The device's, once we have it" }
+        desired: { type: [object, 'null'] }
+    Series:
+      type: object
+      required: [name, names, points]
+      properties:
+        name: { type: string }
+        names: { type: array, items: { type: string }, description: What else this device sends }
+        points:
+          type: array
+          items:
+            type: array
+            prefixItems: [{ $ref: '#/components/schemas/Time' }, { type: [number, 'null'] }]
+            minItems: 2
+            maxItems: 2
+    Alarm:
+      type: object
+      required: [id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by]
+      properties:
+        id: { type: integer }
+        serial: { type: string, description: 'As claimed: it may be no device of ours' }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report] }
+        detail: { type: string }
+        count: { type: integer }
+        opened_at: { $ref: '#/components/schemas/Time' }
+        last_at: { $ref: '#/components/schemas/Time' }
+        closed_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        closed_by: { type: [string, 'null'] }
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action, serial, detail]
+      properties:
+        id: { type: integer }
+        at: { $ref: '#/components/schemas/Time' }
+        actor: { type: string }
+        action: { type: string }
+        serial: { type: [string, 'null'] }
+        detail: { type: object }
+    Health:
+      type: object
+      required: [ok, database, broker, worker]
+      properties:
+        ok: { type: boolean }
+        database: { type: boolean }
+        broker: { type: boolean, description: As the worker last saw it }
+        worker: { type: boolean, description: Whether it has reported lately }

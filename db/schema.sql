@@ -43,6 +43,7 @@ CREATE TABLE platform.device (
     seen_at       timestamptz,
     -- The newest registration's: what the device is, and its build's limits.
     registration  bigint,
+    config_limits jsonb,
     config_life   bigint                    -- the storage's life its reports are numbered in
 );
 
@@ -142,6 +143,8 @@ CREATE TABLE platform.config_domain (
     pending_n      bigint,
     pending_expect bigint[2],
     pending_msg    bytea,
+    -- false: no record of any base; so the factory left the domain empty.
+    base_known     boolean NOT NULL DEFAULT false,
     contradicted_n bigint,
     taken_back_n   bigint,
     PRIMARY KEY (serial, domain),
@@ -164,6 +167,7 @@ CREATE TABLE platform.config_base (
 CREATE TABLE platform.config_life (         -- every life seen: a late message of an old one is dropped
     serial platform.serial NOT NULL REFERENCES platform.device,
     life   bigint NOT NULL,
+    seen   bigint GENERATED ALWAYS AS IDENTITY,     -- their order
     lost   integer NOT NULL DEFAULT 0,      -- local edits' events the device couldn't send
     PRIMARY KEY (serial, life)
 );
@@ -201,6 +205,12 @@ CREATE TABLE platform.audit (               -- added to, never changed: see the 
     detail jsonb NOT NULL DEFAULT '{}'
 );
 
+CREATE TABLE platform.worker (              -- one row: the worker's sign of life
+    one     boolean PRIMARY KEY DEFAULT true CHECK (one),
+    beat_at timestamptz NOT NULL,
+    broker  boolean NOT NULL                -- connected to it
+);
+
 -- --- Telemetry ---------------------------------------------------------------------
 
 CREATE TABLE telemetry.reading (
@@ -233,7 +243,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     WHERE $1 = 'devices' AND r.access = a.access AND $2 ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
     UNION ALL
     SELECT 'allow', b.action, b.topic
-    FROM (VALUES ('subscribe', 'd2c/#'), ('subscribe', '$events/#'), ('publish', 'c2d/#')) AS b(action, topic)
+    FROM (VALUES ('subscribe', 'd2c/#'), ('subscribe', '$SYS/brokers/+/clients/#'), ('publish', 'c2d/#')) AS b(action, topic)
     WHERE $1 = 'backend' AND $2 = 'worker'
 $$;
 
@@ -254,8 +264,9 @@ REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
 GRANT SELECT (name, can_operate, can_release) ON platform.operator TO demo_worker;
 
 GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_content,
-    platform.config_domain, platform.config_life, platform.alarm TO demo_worker;
+    platform.config_domain, platform.config_life, platform.alarm, platform.worker TO demo_worker;
 GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
+GRANT DELETE ON platform.config_domain TO demo_worker;
 GRANT INSERT ON platform.config_edit, platform.audit TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;

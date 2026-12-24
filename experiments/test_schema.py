@@ -1,0 +1,91 @@
+"""docs/data-model.md, section 5: what the database itself refuses."""
+import os
+
+import psycopg
+import pytest
+from psycopg import errors
+
+DSN = os.environ["ADMIN_DSN"]
+
+
+@pytest.fixture
+def as_role():
+    with psycopg.connect(DSN) as c:     # rolled back at the end
+        c.execute("INSERT INTO platform.operator VALUES ('olli', 'x', true, false), ('rita', 'x', false, true)")
+        c.execute("INSERT INTO platform.device (serial, expected) VALUES ('SN-9', true)")
+
+        def run(role, sql, *args):
+            with c.transaction():
+                c.execute(f"SET LOCAL ROLE {role}")
+                cur = c.execute(sql, args)
+                rows = cur.fetchall() if cur.description else cur.rowcount
+                c.execute("RESET ROLE")
+                return rows
+        yield run
+        c.rollback()
+
+
+ASK = "INSERT INTO platform.request (kind, serial, requested_by) VALUES (%s, 'SN-9', %s)"
+
+
+@pytest.mark.parametrize("kind", ["release", "block", "unblock"])
+def test_only_a_releaser_may_ask_for_these(as_role, kind):
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", ASK, kind, "olli")
+    assert as_role("demo_web", ASK, kind, "rita") == 1
+
+
+@pytest.mark.parametrize("kind", ["hold", "configure", "resolve"])
+def test_only_one_who_operates_may_ask_for_these(as_role, kind):
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", ASK, kind, "rita")
+    assert as_role("demo_web", ASK, kind, "olli") == 1
+
+
+def test_only_one_who_operates_may_send_a_command(as_role):
+    sql = "INSERT INTO platform.command (serial, body, created_by, expires_at) VALUES ('SN-9', '{}', %s, now() + '1 min')"
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", sql, "rita")
+    assert as_role("demo_web", sql, "olli") == 1
+
+
+@pytest.mark.parametrize("role, sql", [
+    ("demo_web", "UPDATE platform.device SET access = 'released'"),
+    ("demo_web", "INSERT INTO platform.request (kind, serial, requested_by, state) VALUES ('hold', 'SN-9', 'olli', 'done')"),
+    ("demo_web", "UPDATE platform.operator SET can_release = true"),
+    ("demo_web", "INSERT INTO telemetry.reading VALUES ('SN-9', now(), 'x', 1)"),
+    ("demo_web", "SELECT * FROM broker.rules('backend', 'worker')"),
+    ("demo_web", "UPDATE platform.audit SET actor = 'x'"),
+    ("demo_worker", "UPDATE platform.audit SET actor = 'x'"),
+    ("demo_worker", "DELETE FROM platform.audit"),
+    ("demo_worker", "INSERT INTO platform.request (kind, serial, requested_by) VALUES ('release', 'SN-9', 'rita')"),
+    ("demo_worker", "SELECT password_hash FROM platform.operator"),
+    ("demo_worker", "SELECT * FROM platform.session"),
+    ("demo_emqx", "SELECT * FROM platform.device"),
+    ("demo_emqx", "SELECT * FROM telemetry.reading"),
+])
+def test_not_permitted(as_role, role, sql):
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role(role, sql)
+
+
+def test_what_each_needs_is_permitted(as_role):
+    assert as_role("demo_worker", "UPDATE platform.device SET access = 'released' WHERE serial = 'SN-9'") == 1
+    assert len(as_role("demo_emqx", "SELECT * FROM broker.rules('devices', 'SN-9')")) == 2
+    assert len(as_role("demo_emqx", "SELECT * FROM broker.rules('devices', 'never-seen')")) == 4
+    assert as_role("demo_web", "SELECT password_hash FROM platform.operator WHERE name = 'olli'") == [("x",)]
+    assert as_role("demo_worker", "SELECT name, can_release FROM platform.operator WHERE name = 'rita'") == [("rita", True)]
+
+
+@pytest.mark.parametrize("name", ["#", "+", "a/b", "", "a b", "x" * 65, "worker'--", ".x", "SN-1\n"])
+def test_a_name_that_is_no_serial_number_opens_nothing(as_role, name):
+    assert as_role("demo_emqx", "SELECT * FROM broker.rules('devices', %s)", name) == []
+    with pytest.raises(errors.CheckViolation):
+        as_role("demo_worker", "INSERT INTO platform.device (serial, expected) VALUES (%s, false)", name)
+
+
+def test_one_open_alarm_of_a_kind(as_role):
+    sql = "INSERT INTO platform.alarm (serial, kind, detail) VALUES ('SN-9', 'clone', '')"
+    as_role("demo_worker", sql)
+    with pytest.raises(errors.UniqueViolation):
+        as_role("demo_worker", sql)

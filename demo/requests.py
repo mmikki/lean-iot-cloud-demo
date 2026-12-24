@@ -6,12 +6,11 @@ from __future__ import annotations
 
 import logging
 
-import psycopg
 from psycopg import Connection
 
 from .broker import BrokerError, Emqx
 from .contract import SERIAL
-from .handlers import FIRST_CONFIG, Handlers, Send, audit, valid_domain
+from .handlers import FIRST_CONFIG, Handlers, Send, audit, database_away, valid_domain
 
 NEEDS_RELEASE = {"release", "block", "unblock"}
 
@@ -48,9 +47,9 @@ class Requests:
                     step(serial)
             except BrokerError as e:
                 state, result = "failed", f"The access rules are changed, but {e}. Ask again."
-        except psycopg.OperationalError:
-            raise
         except Exception as e:
+            if database_away(e):
+                raise
             if not isinstance(e, Refused):
                 log.exception("request %s", ident)
                 e = "It failed inside the worker: see its log"

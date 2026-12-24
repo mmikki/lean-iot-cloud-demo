@@ -45,6 +45,14 @@ class Send:
     expires_s: int | None = None
 
 
+def database_away(e: Exception) -> bool:
+    """The database's fault, not that of what we asked: try the same again
+    later. A statement past one of its limits would fail for ever, though
+    psycopg counts it with these."""
+    return isinstance(e, (psycopg.OperationalError, psycopg.InterfaceError)) \
+        and not isinstance(e, psycopg.errors.ProgramLimitExceeded)
+
+
 def alarm(db: Connection, serial: str, kind: str, detail: str) -> None:
     db.execute("INSERT INTO platform.alarm (serial, kind, detail) VALUES (%s, %s, %s) ON CONFLICT (serial, kind) "
                "WHERE closed_at IS NULL DO UPDATE SET count = platform.alarm.count + 1, last_at = now(), "
@@ -87,9 +95,9 @@ class Handlers:
                 elif rest == "check":
                     return self._check(serial, payload)
                 return []
-        except psycopg.OperationalError:
-            raise       # the database is away: not the message's fault, and it isn't acknowledged
         except Exception as e:
+            if database_away(e):
+                raise       # not the message's fault, and it isn't acknowledged
             # Not only Invalid: whatever a hostile message can raise, it
             # must not stop the worker, or it would come again and again.
             if not isinstance(e, Invalid):

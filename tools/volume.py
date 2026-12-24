@@ -42,7 +42,8 @@ def main() -> None:
     p.add_argument("--reconnects", type=float, default=2, help="connections a day of each device")
     p.add_argument("--keepalive", type=int, default=60, help="seconds")
     p.add_argument("--retention", type=float, default=7, help="days")
-    p.add_argument("--row", type=int, default=ROW, help="bytes stored for each reading, with its indexes, once (measured: docs/limits.md)")
+    p.add_argument("--row", type=int, default=ROW,
+                   help="bytes stored for each reading, with its indexes, once (measured: docs/limits.md)")
     a = p.parse_args()
     for name, value in volumes(a.devices, a.interval, a.payload, a.topic, a.readings, a.commands, a.reconnects,
                                a.keepalive, a.retention, a.row).items():

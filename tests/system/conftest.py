@@ -4,7 +4,6 @@ with certificates signed by the demo factory's own CA."""
 
 import http.cookiejar
 import json
-import ssl
 import sys
 import tempfile
 import time
@@ -75,7 +74,8 @@ def conforms(method, path, status, body):
     parts = path.strip("/").split("/")
     for template, operations in SPEC["paths"].items():
         t = template.strip("/").split("/")
-        if len(t) == len(parts) and all(a == b or a.startswith("{") for a, b in zip(t, parts)) and method.lower() in operations:
+        if len(t) == len(parts) and method.lower() in operations \
+                and all(a == b or a.startswith("{") for a, b in zip(t, parts, strict=True)):
             responses = operations[method.lower()]["responses"]
             break
     else:
@@ -104,6 +104,9 @@ class Cloud:
 
     def released(self, serial):
         assert self.change(serial, "release") == ("done", None)
+
+    def configure(self, serial, content, domain="telemetry"):
+        return self.operator.ask("PUT", f"/devices/{serial}/config/{domain}", {"schema": 1, "content": content})
 
     def alarms(self, serial):
         return {a["kind"]: a for a in self.operator("GET", "/alarms?limit=200")[1] if a["serial"] == serial}

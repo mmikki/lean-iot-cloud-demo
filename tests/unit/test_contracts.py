@@ -50,3 +50,10 @@ def test_the_duty_table_names_tests_that_exist():
     assert len(named) > 20
     for name in named:
         assert f"def test_{name}(" in tests or (ROOT / f"tests/system/{name}.py").exists(), name
+
+
+def test_every_operation_may_answer_503():
+    """Each one uses the database."""
+    spec = yaml.safe_load((ROOT / "api/openapi.yaml").read_text())
+    for method, path in operations():
+        assert "503" in spec["paths"][path][method]["responses"], (method, path)

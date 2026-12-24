@@ -106,7 +106,7 @@ def test_nobody_else_can_answer_a_command(cloud, device):
     d, other = device("T-CMD-3"), device("T-CMD-4")
     for x in (d, other):
         cloud.released(x.serial)
-        until(lambda: x.answer == "stored")
+        until(lambda x=x: x.answer == "stored")
     d.reply_to_commands = False
     ident = cloud.command(d.serial, {"do": "ping"})
     other.publish("reply", {"id": d.commands.get(timeout=5)["id"], "do": "ping", "forged": True})

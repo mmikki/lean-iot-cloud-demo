@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import threading
@@ -31,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config_store import from_json
 
+log = logging.getLogger("web")
 STATIC = Path(__file__).parent / "static"
 SESSION_HOURS = 8
 Serial = Annotated[str, InPath(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")]
@@ -77,9 +79,18 @@ class Resolve(Body):
 
 
 def connect():
+    """Tried twice, as nothing has been asked of the database yet. A query
+    that fails later isn't repeated: it may have been done."""
     password = Path(os.environ.get("SECRETS_DIR", "/run/secrets")) / "db-password"
-    return psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_web",
-                           password=password.read_text().strip(), row_factory=dict_row, connect_timeout=5)
+    for attempt in (1, 2):
+        try:
+            return psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_web",
+                                   password=password.read_text().strip(), row_factory=dict_row, connect_timeout=3)
+        except psycopg.OperationalError as e:
+            log.warning("no connection to the database, attempt %d of 2: %s", attempt, e)
+            if attempt == 2:
+                raise
+            time.sleep(0.2)
 
 
 @contextmanager
@@ -125,7 +136,8 @@ def signed_in(request: Request) -> dict:
                          (token_hash(token),)).fetchone()
     if who is None:
         raise HTTPException(401, "Sign in first")
-    if request.method != "GET" and not hmac.compare_digest(request.headers.get("x-csrf-token", "").encode(), who["csrf"].encode()):
+    if request.method != "GET" and not hmac.compare_digest(
+            request.headers.get("x-csrf-token", "").encode(), who["csrf"].encode()):
         raise HTTPException(403, "The X-CSRF-Token header is missing or wrong")
     return who
 
@@ -200,7 +212,8 @@ def app() -> FastAPI:
         return JSONResponse({"error": f"{'.'.join(map(str, first['loc'][1:]))}: {first['msg']}"}, 422)
 
     @api.exception_handler(psycopg.OperationalError)
-    async def no_database(_request, _e):
+    async def no_database(request: Request, e: psycopg.OperationalError):
+        log.warning("%s answered 503: %s: %s", request.method, type(e).__name__, e)
         return JSONResponse({"error": "The database doesn't answer"}, 503)
 
     v = "/api/v1"
@@ -217,7 +230,7 @@ def app() -> FastAPI:
                 db.commit()
                 raise HTTPException(401, "The name or the password is wrong")
             token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-            expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=SESSION_HOURS)
+            expires = dt.datetime.now(dt.UTC) + dt.timedelta(hours=SESSION_HOURS)
             db.execute("DELETE FROM platform.session WHERE expires_at < now()")
             db.execute("INSERT INTO platform.session VALUES (%s, %s, %s, %s)", (token_hash(token), body.name, csrf, expires))
             db.execute("INSERT INTO platform.audit (actor, action) VALUES (%s, 'signed_in')", (body.name,))
@@ -317,7 +330,7 @@ def app() -> FastAPI:
                   points: Annotated[int, Query(ge=1, le=1000)] = 300) -> dict:
         with database() as db:
             the_device(db, serial)
-            since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)
+            since = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)
             names = [r["name"] for r in db.execute("SELECT DISTINCT name FROM telemetry.reading WHERE serial = %s "
                                                    "AND received_at > %s ORDER BY name", (serial, since))]
             # The newest reading of each of at most `points` equal spans.

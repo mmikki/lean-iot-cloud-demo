@@ -1,13 +1,20 @@
 #!/bin/sh
-# Experiment 4 (docs/architecture.md, section 7): POC is the client's
-# poc/config-reconciliation. Each part has its own database.
+# Experiment 4 (docs/architecture.md, section 7): the client's own scenarios,
+# from the release the devices' image is built from. Each part has its own
+# database. POC=<directory> takes them from elsewhere.
 set -eu
 cd "$(dirname "$0")/.."
-POC=${POC:-$PWD/../lean-c-iot-client-docs/poc/config-reconciliation}
 img=localhost/lean-iot-cloud-demo:dev n=demo-poc
 clean() { podman rm -f -t 0 $(podman ps -aq --filter name=^$n-) >/dev/null 2>&1 || true; podman network rm -f $n >/dev/null 2>&1 || true; }
 trap clean EXIT; trap 'exit 1' INT TERM; clean
-rm -rf build/poc; mkdir -p build/poc; cp "$POC"/*.py build/poc/; cp experiments/poc_conftest.py build/poc/conftest.py
+rm -rf build/poc; mkdir -p build/poc
+podman build -q -t $img . >/dev/null
+if [ -z "${POC:-}" ]; then
+    podman build -q -t localhost/lean-iot-cloud-demo-device:dev device >/dev/null
+    mkdir build/poc/pinned; POC=build/poc/pinned
+    podman run --rm localhost/lean-iot-cloud-demo-device:dev tar -C /usr/local/share/lean-c-iot-client/poc -c . | tar -x -C $POC
+fi
+cp "$POC"/*.py build/poc/; cp experiments/poc_conftest.py build/poc/conftest.py
 podman network create $n >/dev/null
 # fsync off: throwaway data. Trust: nobody else is on this network.
 podman run -d --name $n-db --network $n --network-alias db -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \

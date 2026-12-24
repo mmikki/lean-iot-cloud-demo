@@ -40,7 +40,8 @@ passwords. Every key and password is made new for your installation.
 a device, because the client's reference application takes no local edits.
 
 `./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
-keys and data. `./test.sh` runs the tests, in an installation of their own.
+keys and data. `scripts/check.sh` runs the checks that CI runs, in an
+installation of their own.
 
 ## Read more
 

@@ -1,0 +1,107 @@
+# The evidence pack's adapter (mmikki/dev-process, evidence/README.md):
+# the areas a change can touch, in order, the first match wins; their
+# markers; and the gate log's rules.
+
+[areas.process]
+paths = [".github/**", "scripts/**", "test.sh", "CLAUDE.md", "pyproject.toml", ".gitignore"]
+markers = ["process"]
+
+# Who may do what: the broker's settings, the database's rules and rights,
+# the keys, and what each container can reach.
+[areas.access]
+paths = ["broker/**", "db/**", "device/factory.py", "demo/broker.py", "demo/requests.py", "compose.yaml"]
+markers = ["sensitive"]
+
+# What devices and browsers send.
+[areas.input]
+paths = ["demo/contract.py", "demo/handlers.py", "demo/web.py", "demo/static/**", "contract/**"]
+markers = ["sensitive"]
+
+# What is run that isn't ours, and which versions.
+[areas.components]
+paths = ["Containerfile", "requirements.lock", "device/Containerfile", "tests/Containerfile", "recon/**"]
+markers = ["sensitive"]
+
+[areas.api]
+paths = ["api/**"]
+markers = ["api"]
+
+[areas.backend]
+paths = ["demo/**"]
+
+[areas.device]
+paths = ["device/**"]
+
+[areas.tools]
+paths = ["demo.sh", "tools/**"]
+
+[areas.tests]
+paths = ["tests/**", "experiments/**"]
+
+# The warning that this is a demo is in these: a change to it is worth reading.
+[areas.docs]
+paths = ["docs/**", "README.md", "LICENSE"]
+markers = ["docs"]
+
+# The gate log (release-process.md, section 15.1): each rule's pattern
+# makes its gate weaker when a match is removed, or when one is added.
+
+[[gates]]
+id = "G1"
+paths = ["tests/**.py", "experiments/**.py"]
+removed = '^\s*(?:async\s+)?def\s+(test_\w+)'
+renames = true
+
+[[gates]]
+id = "G2"
+paths = ["tests/**.py", "experiments/**.py"]
+added = 'pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\('
+
+[[gates]]
+id = "G4"
+paths = ["demo/**.py", "device/**.py", "db/**.py", "tests/**.py", "tools/**.py", "experiments/**.py"]
+added = '#\s*noqa\b[:\w, ]*|#\s*type:\s*ignore\b(?:\[[\w, -]+\])?'
+
+[[gates]]
+id = "G4"
+paths = ["pyproject.toml"]
+added = '^\s*(?:extend-)?(?:ignore|exclude|per-file-ignores)\s*=.*'
+
+[[gates]]
+id = "G4"
+paths = ["pyproject.toml"]
+removed = '^\s*(?:extend-)?select\s*=\s*\[([^\]]*)\]'
+words = true
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = '^(step_\w+)\(\)'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = '^for s in \$\{\*:-([\w ]+)\}'
+words = true
+
+# A part of the tests is a start or a finish of test.sh.
+[[gates]]
+id = "G6"
+paths = ["test.sh"]
+removed = '^\s*start (\w+) '
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = '^  ([a-z][\w-]*):\s*$'
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = 'run:\s*scripts/check\.sh ([\w ]+)'
+words = true
+
+[[gates]]
+id = "G6"
+paths = [".github/settings-expected.json"]
+removed = '"([^"]+ \(app \d+\))"'

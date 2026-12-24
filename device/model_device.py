@@ -22,7 +22,7 @@ from pathlib import Path
 import dcbor
 import paho.mqtt.client as mqtt
 from device import Device
-from recon import LicensingServer, Limits, licence_verifier
+from recon import LicensingServer, licence_verifier
 
 EDIT = Path("/tmp/edit")
 
@@ -149,7 +149,8 @@ def tls_context(ca: str, cert: str, key: str) -> ssl.SSLContext:
 
 def main() -> None:
     secret = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
-    d = ModelDevice((secret / "serial").read_text(), tls_context(secret / "platform-ca.pem", secret / "model.pem", secret / "model.key"))
+    tls = tls_context(secret / "platform-ca.pem", secret / "model.pem", secret / "model.key")
+    d = ModelDevice((secret / "serial").read_text(), tls)
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     d.start()

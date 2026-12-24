@@ -12,17 +12,20 @@ from model_device import ModelDevice  # noqa: E402
 
 SECONDS, DEVICES = 5, 10
 cloud = Cloud()
-count = lambda: cloud.one("SELECT count(*) FROM telemetry.reading WHERE name = 'n' AND serial LIKE 'M-%%'")
-size = lambda: cloud.one("SELECT pg_total_relation_size('telemetry.reading')")
+
+
+def count():
+    return cloud.one("SELECT count(*) FROM telemetry.reading WHERE name = 'n' AND serial LIKE 'M-%%'")
+
 
 devices = []
 for i in range(DEVICES):
     cloud.db.execute("INSERT INTO platform.device (serial, expected) VALUES (%s, true)", (f"M-{i}",))
     d = ModelDevice(f"M-{i}", signed(f"M-{i}"))
     d.start()
-    until(lambda: d.answer)
+    until(lambda d=d: d.answer)
     cloud.released(d.serial)
-    until(lambda: d.answer == "stored")
+    until(lambda d=d: d.answer == "stored")
     devices.append(d)
 
 total = 0
@@ -46,6 +49,7 @@ for rate in (50, 100, 200, 400, 800, 1600):
 
 rows = cloud.one("SELECT count(*) FROM telemetry.reading")
 cloud.db.execute("VACUUM ANALYZE telemetry.reading")
-print(json.dumps({"rows": rows, "bytes_a_row_with_indexes": round(size() / rows)}))
+size = cloud.one("SELECT pg_total_relation_size('telemetry.reading')")
+print(json.dumps({"rows": rows, "bytes_a_row_with_indexes": round(size / rows)}))
 for d in devices:
     d.stop()

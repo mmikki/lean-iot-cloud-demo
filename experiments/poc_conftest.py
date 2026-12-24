@@ -6,7 +6,6 @@ import sys
 import weakref
 
 import psycopg
-import pytest
 
 sys.path.insert(0, "/work")
 import cloud  # noqa: E402  the proof of concept's

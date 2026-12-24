@@ -6,19 +6,14 @@ set -eu
 cd "$(dirname "$0")"
 export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
-clean() { [ -n "${KEEP:-}" ] || ./demo.sh reset >/dev/null 2>&1 || true; }
+p=$DEMO_PROJECT
+clean() { [ -n "${KEEP:-}" ] || { podman rm -f -t 0 ${p}_tests; ./demo.sh reset; } >/dev/null 2>&1 || true; }
 trap clean EXIT; trap 'exit 1' INT TERM
-./demo.sh reset >/dev/null 2>&1 || true
+{ podman rm -f -t 0 ${p}_tests; ./demo.sh reset; } >/dev/null 2>&1 || true
 podman build -q -t localhost/lean-iot-cloud-demo:dev . >/dev/null
 podman build -q -t localhost/lean-iot-cloud-demo-device:dev device >/dev/null
 podman build -q -t localhost/lean-iot-cloud-demo-browser:dev tests >/dev/null 2>&1
 podman run --rm localhost/lean-iot-cloud-demo-device:dev tar -C /usr/local/share/lean-c-iot-client -c . | tar -x -C $out/pinned
-./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
-
-p=$DEMO_PROJECT
-py() { podman run --rm --network ${p}_inside -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" -v "$PWD/$out/state:/state:z" \
-    -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work -e PYTHONPATH=/work:/work/recon \
-    localhost/lean-iot-cloud-demo:dev python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 failed=0 pids= names=
 # A test in the background, with its output in a file until it ends.
 start() { name=$1; shift; "$@" > "$out/$name.log" 2>&1 & pids="$pids $!"; names="$names $name"; }
@@ -30,9 +25,18 @@ finish() {
     done
     pids= names=
 }
+start experiments experiments/run.sh; finish      # with a broker and a database of its own
+./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
+
+# The tests' groups all run in this one container. Ubuntu 24.04's Podman
+# (4.9, as on GitHub's runners) answers name lookups late or not at all while
+# containers join or leave a network, so none does while they run.
+podman run -d --init --name ${p}_tests --network ${p}_inside -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
+    -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
+    -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
+py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
 for t in real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
-start experiments experiments/run.sh
 finish
 
 # The page, now that there is something to see on it.

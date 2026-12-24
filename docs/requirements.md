@@ -1,6 +1,6 @@
 # Requirements
 
-Status: scope and the answers in section 5 agreed by the owner on 2026-12-24.
+Status: agreed by the owner on 2026-12-24. Steps 1 to 3 are built.
 The numbered requirements are the plan for the first version, which is
 steps 1 to 3.
 

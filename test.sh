@@ -45,6 +45,10 @@ start worker_killed py tests/system/restart.py -m after; finish
 podman restart -t 5 ${p}_db_1 >/dev/null
 start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; finish
+# Last: the worker doesn't come back by itself after this.
+podman stop -t 5 ${p}_db_1 >/dev/null
+start database_stopped py tests/system/database_stopped.py; finish
 
+for part in web db; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 [ $failed = 0 ] && echo "All passed." || { echo "Logs: $out"; exit 1; }

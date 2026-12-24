@@ -125,7 +125,8 @@ def signed_in(request: Request) -> dict:
                          (token_hash(token),)).fetchone()
     if who is None:
         raise HTTPException(401, "Sign in first")
-    if request.method != "GET" and not hmac.compare_digest(request.headers.get("x-csrf-token", "").encode(), who["csrf"].encode()):
+    if request.method != "GET" and not hmac.compare_digest(
+            request.headers.get("x-csrf-token", "").encode(), who["csrf"].encode()):
         raise HTTPException(403, "The X-CSRF-Token header is missing or wrong")
     return who
 
@@ -217,7 +218,7 @@ def app() -> FastAPI:
                 db.commit()
                 raise HTTPException(401, "The name or the password is wrong")
             token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-            expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=SESSION_HOURS)
+            expires = dt.datetime.now(dt.UTC) + dt.timedelta(hours=SESSION_HOURS)
             db.execute("DELETE FROM platform.session WHERE expires_at < now()")
             db.execute("INSERT INTO platform.session VALUES (%s, %s, %s, %s)", (token_hash(token), body.name, csrf, expires))
             db.execute("INSERT INTO platform.audit (actor, action) VALUES (%s, 'signed_in')", (body.name,))
@@ -317,7 +318,7 @@ def app() -> FastAPI:
                   points: Annotated[int, Query(ge=1, le=1000)] = 300) -> dict:
         with database() as db:
             the_device(db, serial)
-            since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)
+            since = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)
             names = [r["name"] for r in db.execute("SELECT DISTINCT name FROM telemetry.reading WHERE serial = %s "
                                                    "AND received_at > %s ORDER BY name", (serial, since))]
             # The newest reading of each of at most `points` equal spans.

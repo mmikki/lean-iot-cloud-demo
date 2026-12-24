@@ -57,7 +57,7 @@ def audit(db: Connection, actor: str, action: str, serial: str | None, **detail)
 
 
 class Handlers:
-    def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.timezone.utc)):
+    def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
 
     # --- From devices ------------------------------------------------------------

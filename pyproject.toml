@@ -1,0 +1,8 @@
+[tool.ruff]
+line-length = 130
+target-version = "py313"
+# Unchanged copies from lean-c-iot-client: recon/README.md.
+extend-exclude = ["recon"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]

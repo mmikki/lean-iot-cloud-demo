@@ -40,7 +40,7 @@ def certificate(name: str, public_key, issuer, *, ca=False, server=(), days=365)
     issuer_key, issuer_cert = issuer
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name),
                          x509.NameAttribute(NameOID.SERIAL_NUMBER, name)])
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     b = (x509.CertificateBuilder().subject_name(subject)
          .issuer_name(issuer_cert.subject if issuer_cert else subject)
          .public_key(public_key).serial_number(x509.random_serial_number())

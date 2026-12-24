@@ -55,7 +55,7 @@ def test_both_changed_it_is_a_conflict_and_is_replaced(cloud, device):
     d = ready(cloud, device, "T-CFG-4")
     d.stop()
     until(lambda: not cloud.operator("GET", f"/devices/{d.serial}")[1]["online"])
-    assert cloud.operator.ask("PUT", f"/devices/{d.serial}/config/telemetry", {"schema": 1, "content": {"enabled": True, "interval_s": 7}}) == ("done", None)
+    assert cloud.configure(d.serial, {"enabled": True, "interval_s": 7}) == ("done", None)
     d.edit("telemetry", THEIRS)
     d.start()
     until(lambda: cloud.domain(d.serial)["status"] == "conflict")
@@ -66,7 +66,6 @@ def test_both_changed_it_is_a_conflict_and_is_replaced(cloud, device):
 
 def test_what_the_device_cant_take_is_refused_at_once(cloud, device):
     d = ready(cloud, device, "T-CFG-5")
-    ask = lambda name, content: cloud.operator.ask("PUT", f"/devices/{d.serial}/config/{name}", {"schema": 1, "content": content})
-    assert "larger" in ask("telemetry", {"x": "a" * 5000})[1]
-    assert "hasn't reported" in ask("nosuch", {})[1]
-    assert "float" in ask("telemetry", {"interval_s": 1.5})[1]
+    assert "larger" in cloud.configure(d.serial, {"x": "a" * 5000})[1]
+    assert "hasn't reported" in cloud.configure(d.serial, {}, "nosuch")[1]
+    assert "float" in cloud.configure(d.serial, {"interval_s": 1.5})[1]

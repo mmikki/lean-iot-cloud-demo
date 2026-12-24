@@ -29,14 +29,18 @@ def test_from_held_to_released_and_back(cloud):
     series = cloud.operator("GET", f"/devices/{ONE}/telemetry?name=temp_mc")[1]
     assert {"seq", "supply_mv", "temp_mc"} <= set(series["names"]) and 15000 < series["points"][0][1] < 30000
     # Its configuration is changed, and it does as it says.
-    assert cloud.operator.ask("PUT", f"/devices/{ONE}/config/telemetry", {"schema": 1, "content": {"enabled": True, "interval_s": 1}}) == ("done", None)
+    assert cloud.configure(ONE, {"enabled": True, "interval_s": 1}) == ("done", None)
     until(lambda: cloud.domain(ONE)["content"] == {"enabled": True, "interval_s": 1})
     n = readings(cloud, ONE)
     # The new interval counts once the wait under the old one, 5 s, is over.
     until(lambda: readings(cloud, ONE) >= n + 4, timeout=12)
     # Held again: its session ends, it comes back by itself, and is quiet.
     assert cloud.change(ONE, "hold") == ("done", None)
-    until(lambda: (d := cloud.operator("GET", f"/devices/{ONE}")[1])["online"] and d["registration"]["answer"] == "hold", timeout=20)
+
+    def back_and_held():
+        d = cloud.operator("GET", f"/devices/{ONE}")[1]
+        return d["online"] and d["registration"]["answer"] == "hold"
+    until(back_and_held, timeout=20)
     n = readings(cloud, ONE)
     time.sleep(3)
     assert readings(cloud, ONE) == n
@@ -48,7 +52,7 @@ def test_from_held_to_released_and_back(cloud):
 def test_a_change_the_device_refuses_is_not_sent_again(cloud):
     until(lambda: cloud.domain(TWO))
     good = cloud.domain(TWO)["content"]
-    assert cloud.operator.ask("PUT", f"/devices/{TWO}/config/telemetry", {"schema": 1, "content": {"enabled": "yes"}}) == ("done", None)
+    assert cloud.configure(TWO, {"enabled": "yes"}) == ("done", None)
     until(lambda: cloud.domain(TWO)["status"] == "rejected")
     assert "config_rejected" in cloud.alarms(TWO)
     time.sleep(1)

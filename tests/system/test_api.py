@@ -26,7 +26,8 @@ def test_a_session_alone_isnt_enough_to_change_anything(cloud):
 
 def test_each_operator_only_what_they_may(cloud):
     """ACC-6"""
-    access = lambda who, action: who("POST", ONE + "/access", {"action": action, "reason": "x"})[0]
+    def access(who, action):
+        return who("POST", ONE + "/access", {"action": action, "reason": "x"})[0]
     assert {access(cloud.operator, a) for a in ("release", "block", "unblock")} == {403}
     assert access(cloud.releaser, "hold") == 403
     assert cloud.releaser("POST", ONE + "/commands", {"do": "ping"})[0] == 403
@@ -53,7 +54,8 @@ def test_what_was_done_is_in_the_audit(cloud):
 
 def test_the_pages_policy_allows_only_its_own_script():
     with urllib.request.urlopen("http://web:8080/") as r:
-        assert "script-src 'self'" in r.headers["Content-Security-Policy"] and "unsafe" not in r.headers["Content-Security-Policy"]
+        policy = r.headers["Content-Security-Policy"]
+        assert "script-src 'self'" in policy and "unsafe" not in policy
         assert b"Not for production" in r.read()
     with urllib.request.urlopen("http://web:8080/production.md") as r:
         assert b"Licences" in r.read()

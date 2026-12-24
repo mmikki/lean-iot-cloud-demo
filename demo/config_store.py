@@ -125,16 +125,16 @@ def load(db: Connection, serial: str, contents: MutableMapping, product: str = "
                                           "ORDER BY domain, n", (serial,)):
         rec.bases[d][n] = (schema, hash_)
     edits: dict[int, dict] = {}
-    for l, seq, event in db.execute("SELECT life, seq, event FROM platform.config_edit WHERE serial = %s "
+    for of, seq, event in db.execute("SELECT life, seq, event FROM platform.config_edit WHERE serial = %s "
                                     "ORDER BY life, seq", (serial,)):
-        edits.setdefault(l, {})[seq] = from_json(event)
-    for l, lost in db.execute("SELECT life, lost FROM platform.config_life WHERE serial = %s ORDER BY seen", (serial,)):
-        if l != NO_LIFE:
-            rec.lives.add(l)
-        if l == (life or NO_LIFE):
-            rec.audit, rec.lost = edits.get(l, {}), lost
-        elif l in edits or lost:
-            rec.past_audit.append((edits.get(l, {}), lost))
+        edits.setdefault(of, {})[seq] = from_json(event)
+    for of, lost in db.execute("SELECT life, lost FROM platform.config_life WHERE serial = %s ORDER BY seen", (serial,)):
+        if of != NO_LIFE:
+            rec.lives.add(of)
+        if of == (life or NO_LIFE):
+            rec.audit, rec.lost = edits.get(of, {}), lost
+        elif of in edits or lost:
+            rec.past_audit.append((edits.get(of, {}), lost))
     return rec
 
 

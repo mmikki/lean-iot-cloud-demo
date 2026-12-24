@@ -1,0 +1,82 @@
+"""The page, in a real browser, as an operator and a releaser use it.
+Run by test.sh, in Playwright's container."""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+URL = os.environ["DEMO_URL"]
+OPERATORS = json.loads(Path("/run/setup/setup.json").read_text())["operators"]
+SHOTS = Path("/shots")
+SERIAL = "DEMO-0003"
+
+
+def sign_in(page, name):
+    page.goto(URL)
+    page.get_by_label("Name").fill(name)
+    page.get_by_label("Password").fill(OPERATORS[name]["password"])
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.get_by_role("heading", name="Devices", level=1)).to_be_visible()
+
+
+def main() -> None:
+    wrong = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+
+        def session(name, **kw):
+            page = browser.new_context(viewport={"width": 1100, "height": 1500}, **kw).new_page()
+            page.on("pageerror", lambda e: wrong.append(str(e)))
+            page.on("console", lambda m: wrong.append(m.text) if m.type == "error" and "401" not in m.text else None)
+            sign_in(page, name)
+            return page
+        releaser, operator = session("releaser"), session("operator", color_scheme="dark")
+
+        # The warning is on every page, and leads to production.md (DEMO-2).
+        for page in (releaser, operator):
+            expect(page.locator("#demo-banner")).to_contain_text("Not for production")
+        assert "production" in releaser.request.get(URL + "/production.md").text()
+
+        releaser.get_by_role("link", name=SERIAL).first.click()
+        expect(releaser.get_by_role("button", name="Ping")).to_be_disabled()
+        expect(releaser.get_by_role("button", name="Hold")).to_be_disabled()
+        releaser.get_by_role("button", name="Release").click()
+        expect(releaser.locator("#toast")).to_contain_text("reason")
+        releaser.get_by_label("Reason").fill("label checked")
+        releaser.get_by_role("button", name="Release").click()
+        expect(releaser.locator("main")).to_contain_text("Released")
+
+        operator.goto(f"{URL}/#/device/{SERIAL}")
+        expect(operator.get_by_role("button", name="Release")).to_be_disabled()
+        operator.get_by_role("button", name="Ping").click()
+        expect(operator.locator("main")).to_contain_text("answered", timeout=10000)
+        domain = operator.locator("[data-domain=telemetry]")
+        domain.get_by_text("Change", exact=True).click()
+        domain.get_by_role("textbox").fill('{"enabled": true, "interval_s": 1}')
+        domain.get_by_role("button", name="Send").click()
+        expect(domain.locator("table")).to_contain_text(re.compile(r'"interval_s":1\}.*"interval_s":1\}'), timeout=10000)
+        expect(operator.locator(".chart path.line")).to_have_attribute("d", re.compile("L"), timeout=20000)
+        operator.locator(".chart svg").hover()
+        expect(operator.locator(".chart .tip")).to_contain_text("°C")
+
+        operator.screenshot(path=SHOTS / "device-dark.png")
+        releaser.screenshot(path=SHOTS / "device-light.png")
+        releaser.goto(URL + "/#/")
+        expect(releaser.get_by_role("heading", name="Devices", level=1)).to_be_visible()
+        releaser.wait_for_timeout(500)
+        releaser.screenshot(path=SHOTS / "devices.png")
+        releaser.get_by_role("link", name="Audit").click()
+        expect(releaser.locator("main")).to_contain_text("release done")
+        releaser.get_by_role("button", name="Sign out").click()
+        expect(releaser.get_by_role("heading", name="Sign in")).to_be_visible()
+        browser.close()
+    if wrong:
+        sys.exit("The browser's errors:\n" + "\n".join(wrong))
+    print("browser: passed")
+
+
+main()

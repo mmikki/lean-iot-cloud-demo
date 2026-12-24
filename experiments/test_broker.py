@@ -90,10 +90,10 @@ def test_hold_ends_the_session_and_what_was_queued(db):
     d = Client("device-SN-3", clean=False)
     assert d.sub("c2d/SN-3/#")
     access(db, "SN-3", "limited")
-    r = API.delete("/clients/SN-3")
+    r = API.delete("/clients/d:SN-3")
     assert r.status_code == 204, r.text
     assert d.event("disconnect") is not None
-    assert API.get("/clients/SN-3").status_code == 404
+    assert API.get("/clients/d:SN-3").status_code == 404
     d.close()
 
 
@@ -101,7 +101,7 @@ def test_blocked_is_refused_at_the_next_connection_and_can_be_undone(db):
     d = Client("device-SN-3")
     r = API.post("/banned", json={"as": "username", "who": "SN-3", "by": "worker", "reason": "test", "until": "infinity"})
     assert r.status_code == 200, r.text
-    API.delete("/clients/SN-3")
+    API.delete("/clients/d:SN-3")
     assert d.event("disconnect") is not None
     d.close()
     again = Client("device-SN-3")
@@ -121,7 +121,7 @@ def test_the_worker_sees_who_comes_and_goes_and_a_clone(db):
     def wait_for(what, reason=None):
         while (m := w.got(5)) is not None:
             body = json.loads(m[1])
-            seen.append((m[0].rsplit("/", 2)[1:], body.get("reason")))
+            seen.append((m[0].removeprefix("$SYS/brokers/").replace("d:", "").rsplit("/", 2)[1:], body.get("reason")))
             if seen[-1] == (["SN-1", what], reason):
                 return body
         raise AssertionError((what, reason, seen))

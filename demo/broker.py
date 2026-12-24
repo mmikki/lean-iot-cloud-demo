@@ -29,7 +29,7 @@ class Emqx:
     def end_session(self, serial: str) -> None:
         """Disconnect, and forget the session with its subscriptions and what
         was queued. 404: there is none."""
-        self._ask("DELETE", f"/clients/{serial}", (204, 404))
+        self._ask("DELETE", f"/clients/d:{serial}", (204, 404))
 
     def shut_out(self, serial: str) -> None:
         # EMQX answers 400 if it is banned already: then that is what we want.

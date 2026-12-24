@@ -26,6 +26,8 @@ from .telemetry import PostgresSink
 log = logging.getLogger("worker")
 SECRETS = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
 PRESENCE = "$SYS/brokers/+/clients/#"
+BAN_SYNC_S = int(os.environ.get("BAN_SYNC_S", "60"))
+REFUSED = "demo/refused"         # the rule in broker/emqx.conf sends these
 
 
 class Worker:
@@ -45,7 +47,7 @@ class Worker:
         if reason.is_failure:
             log.warning("the broker refuses us: %s", reason)
             return
-        client.subscribe([("d2c/#", 1), (PRESENCE, 1)])
+        client.subscribe([("d2c/#", 1), (PRESENCE, 1), (REFUSED, 0)])
         self.broker_up = True
         log.info("connected to the broker")
 
@@ -65,10 +67,14 @@ class Worker:
 
     def handle(self, handlers: Handlers, message: mqtt.MQTTMessage) -> None:
         if message.topic.startswith("$SYS/"):
-            serial, event = message.topic.split("/")[-2:]
+            client, event = message.topic.split("/")[-2:]
             body = json.loads(message.payload)
-            if body.get("username") == serial:
+            serial = client.removeprefix("d:")      # the devices' prefix: broker/emqx.conf
+            if client != serial and body.get("username") == serial:
                 handlers.presence(serial, event == "connected", str(body.get("reason", "")))
+        elif message.topic == REFUSED:
+            body = json.loads(message.payload)
+            handlers.refused(str(body.get("username")), str(body.get("topic")))
         else:
             self.send(handlers.message(message.topic, message.payload))
         # After the commit: at QoS 1 the broker sends again what we lost.
@@ -85,7 +91,7 @@ class Worker:
             p.SessionExpiryInterval = 3600      # what comes while we restart waits at the broker
             self.mqtt.connect_async(os.environ.get("BROKER_HOST", "emqx"), 8884, clean_start=False, properties=p)
             self.mqtt.loop_start()
-            due = dict.fromkeys(("requests", "beat", "resend", "tidy", "bans"), 0.0)
+            due = dict.fromkeys(("requests", "beat", "resend", "tidy", "bans", "silent"), 0.0)
 
             def every(what: str, seconds: float) -> bool:
                 if time.monotonic() < due[what]:
@@ -107,13 +113,15 @@ class Worker:
                                "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
                 if self.broker_up and every("resend", 10):
                     self.send(handlers.resend_config())
-                if self.broker_up and every("bans", 60):
+                if self.broker_up and every("bans", BAN_SYNC_S):
                     try:
                         requests.agree_on_who_is_shut_out()
                         self.see_who_is_here(db)
                     except BrokerError as e:
                         log.warning("%s", e)
                         due["bans"] = time.monotonic() + 5
+                if every("silent", 15):
+                    handlers.silent()
                 if every("tidy", 600):
                     tidy(db)
             self.mqtt.disconnect()

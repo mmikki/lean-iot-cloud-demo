@@ -1,0 +1,269 @@
+// The operator's page. FOR DEMONSTRATION ONLY.
+// What a device sent is untrusted: everything goes to the page as text, by
+// el() below. Nothing here uses innerHTML, and the page's policy allows no
+// script but this file.
+"use strict";
+
+const main = document.getElementById("main");
+const MOST_POINTS = 300;
+let session = null;
+let timer = null;
+let view = 0;       // counts the pages shown, so an answer for the one before is dropped
+
+function el(tag, attributes, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attributes || {})) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (typeof v === "boolean") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...children.filter((c) => c !== null && c !== undefined).map((c) => (c instanceof Node ? c : String(c))));
+  return e;
+}
+function svg(tag, attributes, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+async function api(method, path, body) {
+  const r = await fetch("/api/v1" + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(session ? { "X-CSRF-Token": session.csrf } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const answer = r.status === 204 ? null : await r.json();
+  if (r.status === 401 && session) { session = null; route(); }
+  if (!r.ok) throw new Error(answer.error || `Error ${r.status}`);
+  return answer;
+}
+
+let toastTimer;
+function toast(text) {
+  const t = document.getElementById("toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+}
+// Runs what a button does, and says why if it can't.
+const doing = (what) => async (event) => {
+  event.preventDefault();
+  const button = event.submitter || event.currentTarget;
+  button.disabled = true;
+  try { await what(); } catch (e) { toast(e.message); } finally { button.disabled = false; }
+};
+// A request to the worker: ask, then follow it until it is done.
+async function ask(method, path, body, done) {
+  const { id } = await api(method, path, body);
+  for (let i = 0; i < 40; i++) {
+    const r = await api("GET", `/requests/${id}`);
+    if (r.state === "done") { toast(done); return refresh(); }
+    if (r.state === "failed") throw new Error(r.result);
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+  throw new Error("The worker hasn't done it yet. It stays asked for");
+}
+
+const time = (t) => (t ? new Date(t).toLocaleString() : "never");
+const state = (kind, text) => el("span", { class: `state ${kind}` }, text);
+const access = (d) => state({ released: "good", limited: "warn", blocked: "bad" }[d.access],
+  { released: "Released", limited: "Held", blocked: "Shut out" }[d.access]);
+const table = (heads, rows, none) => (rows.length
+  ? el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", { scope: "col" }, h)))),
+    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el("td", {}, c)))))))
+  : el("p", { class: "quiet" }, none));
+const when = (t) => el("td", { class: "time" }, time(t));
+
+// Each part of a page is a section that is drawn again only when its data
+// changed, so nobody loses a selection or what they were typing.
+function part(title, draw) {
+  const body = el("div");
+  let last;
+  return {
+    node: el("section", {}, el("h2", {}, title), body),
+    show(data) {
+      const now = JSON.stringify(data);
+      if (now !== last) { last = now; body.replaceChildren(...[draw(data)].flat()); }
+    },
+  };
+}
+let refresh = async () => {};
+function page(title, parts, load) {
+  const mine = ++view;
+  main.replaceChildren(el("h1", {}, title), ...parts.map((p) => p.node));
+  refresh = async () => { if (mine === view) await load(); };
+  clearTimeout(timer);
+  const again = async () => {
+    if (mine !== view) return;
+    try { await refresh(); } catch (e) { if (session) toast(e.message); }
+    if (mine === view && session) timer = setTimeout(again, 2000);
+  };
+  again();
+}
+
+function alarms(serial) {
+  return part("Open alarms", (list) => table(["Device", "Alarm", "Detail", "Times", "Last", ""], list.map((a) => [
+    serial ? a.serial : el("a", { href: `#/device/${encodeURIComponent(a.serial)}` }, a.serial),
+    state("bad", a.kind.replaceAll("_", " ")), a.detail, a.count, when(a.last_at),
+    el("button", { disabled: !session.can_operate, onclick: doing(async () => { await api("POST", `/alarms/${a.id}/close`); await refresh(); }) }, "Close"),
+  ]), "None"));
+}
+
+function devicesPage() {
+  const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Last heard", "Alarms"], devices.map((d) => [
+    el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), d.expected ? null : el("span", { class: "quiet" }, " unknown to the factory")),
+    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), when(d.seen_at), d.alarms || "",
+  ]), "No devices"));
+  const open = alarms(null);
+  page("Devices", [open, list], async () => {
+    const [d, a] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/alarms")]);
+    list.show(d); open.show(a);
+  });
+}
+
+function auditPage() {
+  const list = part("The newest 200", (rows) => table(["When", "Who", "What", "Device", "Detail"], rows.map((a) => [
+    when(a.at), a.actor, a.action.replaceAll("_", " "), a.serial || "", el("code", {}, JSON.stringify(a.detail)),
+  ]), "Nothing yet"));
+  page("Audit", [list], async () => list.show(await api("GET", "/audit?limit=200")));
+}
+
+const UNITS = { temp_mc: ["Temperature", "°C", 1000], supply_mv: ["Supply", "V", 1000] };
+const unit = (name) => UNITS[name] || [name, "", 1];
+
+function devicePage(serial) {
+  const path = `/devices/${encodeURIComponent(serial)}`;
+  const can = session;
+
+  const reason = el("input", { placeholder: "Reason, for the audit", "aria-label": "Reason", maxlength: "200", size: "30" });
+  const change = (action, label, allowed) => el("button", { disabled: !allowed, "data-action": action, onclick: doing(async () => {
+    if (!reason.value.trim()) { reason.focus(); throw new Error("Write a reason first"); }
+    await ask("POST", `${path}/access`, { action, reason: reason.value.trim() }, `${label}: done`);
+    reason.value = "";
+  }) }, label);
+  const now = part("Access", (d) => el("p", {}, access(d), " ", el("span", { class: "quiet" }, `since ${time(d.access_at)}: ${d.access_reason}`), " · ",
+    d.online ? state("good", "Connected") : state("", "Not connected"), ` · last heard ${time(d.seen_at)}`));
+  now.node.append(el("div", { class: "row" }, reason,
+    change("release", "Release", can.can_release), change("hold", "Hold", can.can_operate),
+    change("block", "Shut out", can.can_release), change("unblock", "Let in again", can.can_release)));
+
+  const reg = part("Registration", (r) => (r ? [
+    el("p", {}, `Answered ${r.answer} at ${time(r.answered_at)}`),
+    el("details", {}, el("summary", {}, "As the device sent it"), el("code", {}, JSON.stringify(r.body, null, 2))),
+  ] : el("p", { class: "quiet" }, "It hasn't registered")));
+
+  const commands = part("Commands", (list) => table(["Sent", "By", "Command", "State", "Tries", "Answer"], list.map((c) => [
+    when(c.created_at), c.created_by, el("code", {}, JSON.stringify(c.body)),
+    state({ answered: "good", expired: "bad" }[c.state] || "warn", c.state), c.attempts, el("code", {}, c.answer ? JSON.stringify(c.answer) : ""),
+  ]), "None yet"));
+  const send = (label, body) => el("button", { disabled: !can.can_operate, onclick: doing(async () => { await api("POST", `${path}/commands`, body); await refresh(); }) }, label);
+  commands.node.append(el("div", { class: "row" }, send("Ping", { do: "ping" }), send("LED on", { do: "led", on: true }), send("LED off", { do: "led", on: false })));
+
+  const metric = el("select", { "aria-label": "Which reading", onchange: () => refresh() }, el("option", { value: "temp_mc" }, "Temperature"));
+  const minutes = el("select", { "aria-label": "Period", onchange: () => refresh() },
+    ...[[10, "10 minutes"], [60, "Hour"], [1440, "Day"], [10080, "Week"]].map(([v, t]) => el("option", { value: v }, t)));
+  const telemetry = part("Telemetry", (s) => chart(s));
+  telemetry.node.insertBefore(el("div", { class: "row" }, minutes, metric), telemetry.node.lastChild);
+
+  const config = configuration(path, can);
+  const open = alarms(serial);
+  page(serial, [open, now, telemetry, commands, config, reg], async () => {
+    const [d, c, k, t, a] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`),
+      api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200")]);
+    now.show(d); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
+    open.show(a.filter((x) => x.serial === serial));
+    for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
+  });
+}
+
+const DECIDE = { drifted: "Changed on the device itself", conflict: "Changed on the device while our change was on its way",
+  rejected: "The device refused our change, or took it back", unknown_base: "We don't know what this was changed from",
+  over_limit: "Larger than the device takes" };
+const RESOLVE = ["drifted", "conflict", "rejected", "unknown_base"];
+
+function configuration(path, can) {
+  return part("Configuration", (domains) => (domains.length ? domains.map((c) => {
+    const at = `${path}/config/${encodeURIComponent(c.domain)}`;
+    const edit = el("textarea", { rows: "4", spellcheck: "false", "aria-label": `New ${c.domain} configuration` });
+    edit.value = JSON.stringify(c.desired || c.content || {}, null, 1);
+    const content = () => { try { return JSON.parse(edit.value); } catch { throw new Error("That isn't JSON"); } };
+    const decide = RESOLVE.includes(c.status);
+    const resolve = (how, label, more) => el("button", { onclick: doing(() => ask("POST", `${at}/resolve`, { how, reported: c.reported, ...(more ? more() : {}) }, `${c.domain}: ${label.toLowerCase()}`)) }, label);
+    return el("div", { class: "domain", "data-domain": c.domain },
+      el("p", {}, el("strong", {}, c.domain), " ", state(c.status === "ok" ? "good" : c.status in DECIDE ? "bad" : "warn", (c.status || "not reported").replaceAll("_", " ")),
+        el("span", { class: "quiet" }, ` ${DECIDE[c.status] || ""}`)),
+      table(["On the device", "What we want"], [[el("code", {}, c.content ? JSON.stringify(c.content) : "not known"), el("code", {}, c.desired ? JSON.stringify(c.desired) : "nothing set")]]),
+      can.can_operate ? el("details", { open: decide }, el("summary", {}, decide ? "Decide" : "Change"),
+        el("p", { class: "quiet" }, "The whole domain: a setting left out is off, not a default."), edit,
+        el("div", { class: "row" }, ...(decide
+          ? [resolve("adopt", "Keep the device's"), resolve("revert", "Put ours back"), resolve("replace", "Replace with the text above", () => ({ content: content() }))]
+          : [el("button", { onclick: doing(async () => ask("PUT", at, { schema: c.schema || 1, content: content() }, `${c.domain}: sent`)) }, "Send")]))) : null);
+  }) : el("p", { class: "quiet" }, "It hasn't reported any")));
+}
+
+function chart({ name, points }) {
+  const [label, suffix, scale] = unit(name);
+  const data = points.map(([t, v]) => [new Date(t).getTime(), v === null ? null : v / scale]);
+  const values = data.map((p) => p[1]).filter((v) => v !== null);
+  if (!values.length) return el("p", { class: "quiet" }, "None in this period. A held device sends none.");
+  const W = 1000, H = 200, L = 60, R = 990, T = 24, B = 172;
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad;
+  const t0 = data[0][0], t1 = Math.max(data[data.length - 1][0], t0 + 1000);
+  const x = (t) => L + ((t - t0) / (t1 - t0)) * (R - L), y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
+  const digits = hi - lo < 1 ? 2 : hi - lo < 20 ? 1 : 0;
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label} over time`, preserveAspectRatio: "none" });
+  const frame = el("div", { class: "chart" });
+  for (let i = 0; i <= 2; i++) {
+    const v = lo + ((hi - lo) * i) / 2;
+    s.append(svg("line", { class: "grid", x1: L, x2: R, y1: y(v), y2: y(v) }), svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, v.toFixed(digits)));
+  }
+  s.append(svg("text", { x: L, y: 14 }, suffix ? `${label}, ${suffix}` : label), svg("text", { x: L, y: H - 8 }, new Date(t0).toLocaleTimeString()),
+    svg("text", { x: R, y: H - 8, "text-anchor": "end" }, new Date(t1).toLocaleTimeString()));
+  // A failed reading is a gap, not a line across it.
+  let d = "", pen = "M";
+  for (const [t, v] of data) { if (v === null) pen = "M"; else { d += `${pen}${x(t).toFixed(1)} ${y(v).toFixed(1)}`; pen = "L"; } }
+  s.append(svg("path", { class: "line", d }));
+  const cross = svg("line", { class: "cross", y1: T, y2: B, visibility: "hidden" }), dot = svg("circle", { class: "dot", r: 5, visibility: "hidden" });
+  s.append(cross, dot);
+  const tip = el("div", { class: "tip", hidden: true });
+  frame.addEventListener("pointermove", (e) => {
+    const box = s.getBoundingClientRect(), t = t0 + (((e.clientX - box.left) / box.width * W - L) / (R - L)) * (t1 - t0);
+    const p = data.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a));
+    cross.setAttribute("x1", x(p[0])); cross.setAttribute("x2", x(p[0])); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("visibility", p[1] === null ? "hidden" : "visible");
+    if (p[1] !== null) { dot.setAttribute("cx", x(p[0])); dot.setAttribute("cy", y(p[1])); }
+    tip.replaceChildren(el("strong", {}, p[1] === null ? "The reading failed" : `${p[1].toFixed(2)} ${suffix}`), ` ${new Date(p[0]).toLocaleTimeString()}`);
+    tip.hidden = false;
+    tip.style.left = `${Math.min((x(p[0]) / W) * box.width + 10, box.width - tip.offsetWidth)}px`;
+  });
+  frame.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  frame.append(s, tip);
+  return [frame, el("details", {}, el("summary", {}, "As a table"),
+    table(["When", suffix ? `${label}, ${suffix}` : label], data.slice(-50).reverse().map(([t, v]) => [when(t), v === null ? "failed" : v.toFixed(2)]), ""))];
+}
+
+function signInPage() {
+  view++; clearTimeout(timer);
+  const name = el("input", { autocomplete: "username", required: true, maxlength: "32" });
+  const password = el("input", { type: "password", autocomplete: "current-password", required: true, maxlength: "200" });
+  main.replaceChildren(el("section", {}, el("h1", {}, "Sign in"), el("form", { class: "sign-in", onsubmit: doing(async () => {
+    session = await api("POST", "/session", { name: name.value, password: password.value }); route();
+  }) }, el("label", {}, "Name", name), el("label", {}, "Password", password), el("button", {}, "Sign in"),
+  el("p", { class: "quiet" }, "./demo.sh passwords shows both operators' passwords. One can operate, the other release."))));
+  name.focus();
+}
+
+function route() {
+  document.getElementById("nav").hidden = !session;
+  const who = document.getElementById("who");
+  who.replaceChildren();
+  if (!session) return signInPage();
+  who.append(`${session.name} (${[session.can_operate && "operates", session.can_release && "releases"].filter(Boolean).join(", ")}) `,
+    el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));
+  const device = location.hash.match(/^#\/device\/(.+)$/);
+  if (device) return devicePage(decodeURIComponent(device[1]));
+  return location.hash === "#/audit" ? auditPage() : devicesPage();
+}
+window.addEventListener("hashchange", route);
+api("GET", "/session").then((s) => { session = s; }, () => {}).then(route);

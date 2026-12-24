@@ -184,7 +184,7 @@ def app() -> FastAPI:
     async def headers(request: Request, call_next):
         r = await call_next(request)
         r.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; " \
-            "connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            "connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["Cache-Control"] = "no-store"
@@ -371,6 +371,10 @@ def app() -> FastAPI:
     @api.get("/")
     def page() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    @api.get("/production.md")
+    def production() -> FileResponse:
+        return FileResponse(STATIC.parents[1] / "docs/production.md", media_type="text/plain; charset=utf-8")
 
     api.mount("/static", StaticFiles(directory=STATIC))
     return api

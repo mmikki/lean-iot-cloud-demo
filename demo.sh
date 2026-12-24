@@ -2,17 +2,19 @@
 # Starts and stops the demo. FOR DEMONSTRATION ONLY: docs/production.md.
 #   ./demo.sh up         build what is missing, start, and print how to sign in
 #   ./demo.sh passwords  print the operators' passwords again
+#   ./demo.sh local-edit [30]  a technician changes MODEL-0001's interval on site
 #   ./demo.sh logs [part]
 #   ./demo.sh down       stop; keys and data stay
 #   ./demo.sh reset      stop, and delete every key and all data of the demo
 set -eu
 cd "$(dirname "$0")"
 port=${DEMO_PORT:-8080}
+project=${DEMO_PROJECT:-lean-iot-cloud-demo}      # another name is another installation
 
 if command -v podman >/dev/null; then
     engine=podman
-    if command -v podman-compose >/dev/null; then compose() { podman-compose "$@"; }
-    elif [ -d .tools ]; then compose() { PYTHONPATH=.tools python3 -m podman_compose "$@"; }
+    if command -v podman-compose >/dev/null; then compose() { podman-compose -p "$project" "$@"; }
+    elif [ -d .tools ]; then compose() { PYTHONPATH=.tools python3 -m podman_compose -p "$project" "$@"; }
     else
         echo "podman-compose is missing. Install it, or put a copy in .tools/ with:" >&2
         echo "  mkdir .tools && podman run --rm -v \"\$PWD/.tools:/t:Z\" docker.io/library/python:3.13-slim pip install --target /t podman-compose==1.6.0" >&2
@@ -20,7 +22,7 @@ if command -v podman >/dev/null; then
     fi
 else
     engine=docker
-    compose() { docker compose "$@"; }
+    compose() { docker compose -p "$project" "$@"; }
 fi
 
 warn() {
@@ -28,8 +30,9 @@ warn() {
 ======================================================================
  FOR DEMONSTRATION ONLY. Don't run this in production.
  It isn't designed, sized, priced or licensed for a real fleet.
- EMQX is under the Business Source License: one node may be used for
- free, a cluster needs a licence. Read docs/production.md first.
+ EMQX is under the Business Source License: one node is free for use
+ inside your organisation. A cluster, a hosted service, or a product
+ you sell needs a commercial licence. Read docs/production.md first.
 ======================================================================
 W
 }
@@ -66,8 +69,9 @@ up)
     passwords
     ;;
 passwords) passwords ;;
+local-edit) compose exec -T model python device/model_device.py edit "${2:-30}" ;;
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down ;;
 reset) compose --profile once down -v ;;
-*) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

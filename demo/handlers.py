@@ -7,10 +7,13 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
+import os
 import uuid
 from dataclasses import dataclass
 
 import dcbor
+import psycopg
 from cloud import REJECTED, Cloud
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -22,9 +25,13 @@ from .telemetry import TelemetrySink, readings
 # What a device gets when it is released for the first time: its telemetry
 # is off until the cloud turns it on.
 FIRST_CONFIG = {"telemetry": (1, {"enabled": True, "interval_s": 5})}
-COMMAND_RETRY_S = 10
+COMMAND_RETRY_S = int(os.environ.get("COMMAND_RETRY_S", "10"))
+NO_REPORT_S = int(os.environ.get("NO_REPORT_S", "120"))
 KEEP_REGISTRATIONS = 20
 CONFIG_TYPES = ("state", "content", "audit")
+
+
+log = logging.getLogger("handlers")
 
 
 @dataclass
@@ -75,10 +82,16 @@ class Handlers:
                 elif rest == "reply":
                     self._reply(serial, payload)
                 return []
-        except Invalid as e:
+        except psycopg.OperationalError:
+            raise       # the database is away: not the message's fault, and it isn't acknowledged
+        except Exception as e:
+            # Not only Invalid: whatever a hostile message can raise, it
+            # must not stop the worker, or it would come again and again.
+            if not isinstance(e, Invalid):
+                log.exception("a message on %r", topic)
             with self.db.transaction():
                 self._lock(serial)
-                alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e}")
+                alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e if isinstance(e, Invalid) else type(e).__name__}")
             return []
 
     def _numbers(self, rest: str, payload: bytes) -> dict:
@@ -204,6 +217,28 @@ class Handlers:
         return [Send(f"c2d/{serial}/cmd", _json({**body, "id": ident.hex}), 1, max(1, int(left)))
                 for ident, serial, body, left in rows]
 
+    # --- What people must see ---------------------------------------------------------------
+
+    def refused(self, serial: str, topic: str) -> None:
+        """The broker refused a publish. A device that keeps to its gate never
+        tries one, so its software isn't what we think."""
+        if not SERIAL.fullmatch(serial):
+            return
+        with self.db.transaction():
+            if self._lock(serial) != "blocked":
+                alarm(self.db, serial, "refused_publish", f"it tried to publish to {topic[:200]}")
+
+    def silent(self) -> None:
+        """Connected and registered a while ago, and no word of its
+        configuration: we don't know what it runs with."""
+        self.db.execute(
+            "INSERT INTO platform.alarm (serial, kind, detail) SELECT d.serial, 'no_report', "
+            "'it registered, but never reported its configuration' FROM platform.device d "
+            "JOIN platform.registration r ON r.id = d.registration WHERE d.online AND d.access <> 'blocked' "
+            "AND r.received_at < now() - make_interval(secs => %s) AND r.body->'config'->>'model' = 'recon' "
+            "AND NOT EXISTS (SELECT 1 FROM platform.config_domain c WHERE c.serial = d.serial AND c.reported IS NOT NULL) "
+            "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (NO_REPORT_S,))
+
     # --- Who comes and goes ---------------------------------------------------------------
 
     TAKEOVERS, TAKEOVERS_IN = 2, "30 minutes"
@@ -213,12 +248,11 @@ class Handlers:
             return
         with self.db.transaction():
             if connected:
-                access = self._lock(serial)
+                self._lock(serial)
                 self.db.execute("UPDATE platform.device SET online = true WHERE serial = %s", (serial,))
                 recent = self._count(serial, "connected", "5 minutes")
                 if recent > 10:
                     alarm(self.db, serial, "flapping", f"{recent} connections in 5 minutes")
-                del access
             elif reason in ("discarded", "takenover"):
                 # Its session was taken by another connection of the same
                 # identity: once is a device back before the broker missed

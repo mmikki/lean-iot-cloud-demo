@@ -11,6 +11,7 @@ Each directory under /out is a volume of its own, for one part alone:
   worker   the worker's certificate, the platform's CA, its passwords
   web      its database password
   devices  each device's token, and the platform's CA
+  model    the model device's key and certificate (model_device.py)
 """
 
 import datetime as dt
@@ -31,7 +32,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 OUT = Path(os.environ.get("DEMO_OUT", "/out"))
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
-OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "ca": 0}
+OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005, "ca": 0}
 PEM = ser.Encoding.PEM
 
 
@@ -140,7 +141,11 @@ def main() -> None:
         "operator": {"password": secrets.token_urlsafe(9), "can_operate": True, "can_release": False},
         "releaser": {"password": secrets.token_urlsafe(9), "can_operate": False, "can_release": True},
     }
-    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": serials}))
+    key, model = ec.generate_private_key(ec.SECP256R1()), "MODEL-0001"
+    write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer))
+    write(OUT / "model/platform-ca.pem", own)
+    write(OUT / "model/serial", model)
+    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": [*serials, model]}))
     for serial in serials:
         device(OUT / "devices", serial, manufacturer)
     write(OUT / "devices/platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
@@ -149,7 +154,7 @@ def main() -> None:
         for f in ((OUT / d), *(OUT / d).rglob("*")):
             os.chown(f, uid, uid)
     write(OUT / "ca/done", "")
-    print(f"factory: made two CAs, {len(serials)} devices and new passwords")
+    print(f"factory: made two CAs, {len(serials) + 1} devices and new passwords")
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ services:
       - worker-secrets:/out/worker
       - web-secrets:/out/web
       - devices:/out/devices
+      - model-secrets:/out/model
 
   db:
     image: docker.io/library/postgres:18
@@ -68,6 +69,11 @@ services:
     <<: *back-end
     user: "10001"
     command: [python, -m, demo.worker]
+    environment:
+      TELEMETRY_DAYS: "${TELEMETRY_DAYS:-7}"
+      COMMAND_RETRY_S: "${COMMAND_RETRY_S:-10}"
+      BAN_SYNC_S: "${BAN_SYNC_S:-60}"
+      NO_REPORT_S: "${NO_REPORT_S:-120}"
     volumes: [worker-secrets:/run/secrets:ro]
     depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped
@@ -80,6 +86,15 @@ services:
     networks: [inside, web]
     ports: ["127.0.0.1:${DEMO_PORT:-8080}:8080"]      # this computer only
     depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  model:            # a device in Python, not the client: the one that takes local edits
+    <<: *back-end
+    user: "10005"
+    command: [python, device/model_device.py]
+    tmpfs: [/tmp]
+    volumes: [model-secrets:/run/secrets:ro]
+    depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped
 
   devices:
@@ -104,5 +119,6 @@ volumes:
   worker-secrets:
   web-secrets:
   devices:
+  model-secrets:
   db-data:
   emqx-data:

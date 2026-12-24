@@ -250,7 +250,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     WHERE $1 = 'devices' AND r.access = a.access AND $2 ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
     UNION ALL
     SELECT 'allow', b.action, b.topic
-    FROM (VALUES ('subscribe', 'd2c/#'), ('subscribe', '$SYS/brokers/+/clients/#'), ('publish', 'c2d/#')) AS b(action, topic)
+    FROM (VALUES ('subscribe', 'd2c/#'), ('subscribe', '$SYS/brokers/+/clients/#'),
+        ('subscribe', 'demo/refused'), ('publish', 'c2d/#')) AS b(action, topic)
     WHERE $1 = 'backend' AND $2 = 'worker'
 $$;
 

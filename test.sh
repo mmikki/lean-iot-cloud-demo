@@ -4,12 +4,16 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
-clean() { [ -n "${KEEP:-}" ] || { podman rm -f -t 0 ${p}_tests; ./demo.sh reset; } >/dev/null 2>&1 || true; }
+# What the tests' container made by being first, demo.sh doesn't see as its own.
+remove() {
+    { podman rm -f -t 0 ${p}_tests; ./demo.sh reset; podman volume rm ${p}_ca ${p}_setup-secrets; } >/dev/null 2>&1 || true
+}
+clean() { [ -n "${KEEP:-}" ] || remove; }
 trap clean EXIT; trap 'exit 1' INT TERM
-{ podman rm -f -t 0 ${p}_tests; ./demo.sh reset; } >/dev/null 2>&1 || true
+remove
 podman build -q -t localhost/lean-iot-cloud-demo:dev . >/dev/null
 podman build -q -t localhost/lean-iot-cloud-demo-device:dev device >/dev/null
 podman build -q -t localhost/lean-iot-cloud-demo-browser:dev tests >/dev/null 2>&1
@@ -26,17 +30,17 @@ finish() {
     pids= names=
 }
 start experiments experiments/run.sh; finish      # with a broker and a database of its own
-./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
-
-# The tests' groups all run in this one container. Ubuntu 24.04's Podman
-# (4.9, as on GitHub's runners) answers name lookups late or not at all while
-# containers join or leave a network, so none does while they run.
-podman run -d --init --name ${p}_tests --network ${p}_inside -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
+# The tests' groups all run in this one container, on the demo's network
+# before the demo's parts are. The network is as compose.yaml makes it.
+podman network create --internal --disable-dns --subnet $DEMO_NET.0/24 --ip-range $DEMO_NET.128/25 ${p}_inside >/dev/null
+podman run -d --init --name ${p}_tests --network ${p}_inside \
+    --add-host db:$DEMO_NET.10 --add-host emqx:$DEMO_NET.11 --add-host web:$DEMO_NET.12 -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
     -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
+./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
-for t in real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The page, now that there is something to see on it.
@@ -52,6 +56,6 @@ podman start ${p}_db_1 >/dev/null
 start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; finish
 
-for part in web db; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
+for part in web db worker emqx; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 [ $failed = 0 ] && echo "All passed." || { echo "Logs: $out"; exit 1; }

@@ -6,6 +6,9 @@
 #   ./demo.sh logs [part]
 #   ./demo.sh down       stop; keys and data stay
 #   ./demo.sh reset      stop, and delete every key and all data of the demo
+# DEMO_PORT is the page's port, 8080. DEMO_NET is the first three numbers of
+# the demo's own network, 10.213.77: set another, for every command, if this
+# computer uses that one.
 set -eu
 cd "$(dirname "$0")"
 port=${DEMO_PORT:-8080}
@@ -51,6 +54,9 @@ passwords() {
     compose --profile once run --rm --no-deps -T setup python db/setup.py --operators 2>/dev/null
 }
 
+# podman-compose leaves them, and with them the addresses they were made with.
+networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_web" >/dev/null 2>&1 || true; }
+
 case "${1:-}" in
 up)
     warn
@@ -60,18 +66,24 @@ up)
     # Podman would run the two one-shot parts again as others' dependencies,
     # so they are started here and not by depends_on.
     compose --profile once run --rm --no-deps -T factory
-    compose up -d db
+    compose up -d db || {
+        echo "The database didn't start. If it was 'network create' that failed, ${DEMO_NET:-10.213.77}.0/24 is in" >&2
+        echo "use on this computer. After an update, the network can be the old version's. For both:" >&2
+        echo "  ./demo.sh down; DEMO_NET=10.213.99 ./demo.sh up" >&2
+        exit 1
+    }
     waits "The database" 60 compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres -d demo
     compose --profile once run --rm --no-deps -T setup
+    words=$(passwords)      # before the parts start: nothing joins their network once they run
     compose up -d
     waits "Every part" 90 healthy
     printf '\n\nThe demo is at http://127.0.0.1:%s (this computer only). Sign in as:\n' "$port"
-    passwords
+    printf '%s\n' "$words"
     ;;
 passwords) passwords ;;
 local-edit) compose exec -T model python device/model_device.py edit "${2:-30}" ;;
 logs) shift; compose logs "$@" ;;
-down) compose --profile once down ;;
-reset) compose --profile once down -v ;;
-*) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
+down) compose --profile once down; networks ;;
+reset) compose --profile once down -v; networks ;;
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

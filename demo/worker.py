@@ -97,7 +97,7 @@ class Worker:
 
     def run(self) -> None:
         with psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_worker",
-                             password=secret("db-password"), autocommit=True) as db:
+                             password=secret("db-password"), autocommit=True, connect_timeout=3) as db:
             handlers = Handlers(db, PostgresSink(db))
             requests = Requests(db, handlers, self.api)
             # Whoever was connected when we stopped may have left since.

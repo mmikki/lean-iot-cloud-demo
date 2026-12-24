@@ -14,6 +14,7 @@ import signal
 import ssl
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -42,6 +43,11 @@ class Worker:
         self.connected = False
         self.broker_up = False      # connected, and our subscriptions accepted
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
+        # What the broker is asked regularly is read by a thread of its own,
+        # so that a slow answer holds up no device's message.
+        self.reader = ThreadPoolExecutor(1, "broker-reader")
+        self.reading: Future[tuple[set[str], set[str]]] | None = None
+        self.moved: set[str] = set()        # came or left since that reading began
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "worker", protocol=mqtt.MQTTv5, manual_ack=True)
         tls = ssl.create_default_context(cafile=str(SECRETS / "platform-ca.pem"))
@@ -86,6 +92,7 @@ class Worker:
             body = json.loads(message.payload)
             serial = client.removeprefix("d:")      # the devices' prefix: broker/emqx.conf
             if client != serial and body.get("username") == serial:
+                self.moved.add(serial)
                 handlers.presence(serial, event == "connected", str(body.get("reason", "")))
         elif message.topic == REFUSED:
             body = json.loads(message.payload)
@@ -111,6 +118,7 @@ class Worker:
             finally:
                 self.mqtt.disconnect()
                 self.mqtt.loop_stop()
+                self.reader.shutdown(wait=False, cancel_futures=True)
 
     def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests) -> None:
         due = dict.fromkeys(("subscribe", "requests", "beat", "resend", "tidy", "bans", "silent"), 0.0)
@@ -137,10 +145,15 @@ class Worker:
                            "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
             if self.broker_up and every("resend", 10):
                 self.send(handlers.resend_config())
-            if self.broker_up and every("bans", BAN_SYNC_S):
+            if self.reading is None and self.broker_up and every("bans", BAN_SYNC_S):
+                self.moved.clear()
+                self.reading = self.reader.submit(lambda: (self.api.shut_out_now(), self.api.connected()))
+            if self.reading is not None and self.reading.done():
+                read, self.reading = self.reading, None
                 try:
-                    requests.agree_on_who_is_shut_out()
-                    self.see_who_is_here(db)
+                    shut_out, here = read.result()
+                    requests.agree_on_who_is_shut_out(shut_out)
+                    self.see_who_is_here(db, here)
                 except BrokerError as e:
                     log.warning("%s", e)
                     due["bans"] = time.monotonic() + 5
@@ -149,10 +162,10 @@ class Worker:
             if every("tidy", 600):
                 tidy(db)
 
-    def see_who_is_here(self, db: psycopg.Connection) -> None:
-        here = self.api.connected()
-        db.execute("UPDATE platform.device SET online = (serial = ANY(%s)) WHERE online <> (serial = ANY(%s))",
-                   (list(here), list(here)))
+    def see_who_is_here(self, db: psycopg.Connection, here: set[str]) -> None:
+        """Whoever came or left since the reading began is newer than it."""
+        db.execute("UPDATE platform.device SET online = (serial = ANY(%s)) WHERE online <> (serial = ANY(%s)) "
+                   "AND serial <> ALL(%s)", (list(here), list(here), list(self.moved)))
 
 
 def tidy(db: psycopg.Connection) -> None:

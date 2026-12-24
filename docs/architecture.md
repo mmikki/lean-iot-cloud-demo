@@ -62,6 +62,7 @@ what that means for production.
 | A-10 | One page and one plain JavaScript file, using the same API as any program | Nothing to build, and the API is proven by being used | A separate front-end application |
 | A-11 | One device is a Python model, `MODEL-0001` | It takes local edits, so drift and conflicts can be seen. It is the client's proof of concept's device, and says that it is a model | Showing only what the reference application does |
 | A-12 | The worker waits for the database and connects again by itself. The broker keeps what it hasn't acknowledged | Podman starts no container while one it depends on is stopped, so the worker stayed dead after the database came back | Ending, and leaving the restart to the container engine |
+| A-13 | What the worker asks the broker's API regularly is read by a second thread. A call waits at most a second for the broker's address, then uses the last known one | An unanswered name lookup takes 20 seconds, which no HTTP timeout covers, and the worker does everything else in one thread | Trusting the timeout |
 
 ## 3. A device's first connection
 

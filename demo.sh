@@ -63,10 +63,13 @@ up)
     compose up -d db
     waits "The database" 60 compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres -d demo
     compose --profile once run --rm --no-deps -T setup
+    # Before the parts start: nothing joins their network once they run, as
+    # Ubuntu 24.04's Podman stops answering name lookups when something does.
+    words=$(passwords)
     compose up -d
     waits "Every part" 90 healthy
     printf '\n\nThe demo is at http://127.0.0.1:%s (this computer only). Sign in as:\n' "$port"
-    passwords
+    printf '%s\n' "$words"
     ;;
 passwords) passwords ;;
 local-edit) compose exec -T model python device/model_device.py edit "${2:-30}" ;;

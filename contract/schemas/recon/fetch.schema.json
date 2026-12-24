@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/fetch.schema.json",
+  "title": "Fetch",
+  "description": "On c2d/{serial}/cfg/fetch: the content of a hash the cloud hasn't stored (RCN-10). A device whose content is no longer that hash answers with its state instead.",
+  "type": "object",
+  "required": [
+    "v",
+    "domain",
+    "hash"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "domain": {
+      "$ref": "common.schema.json#/definitions/domainName"
+    },
+    "hash": {
+      "$ref": "common.schema.json#/definitions/hash"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "domain": "debug",
+      "hash": "6875cb03321d95b26888223eca168e39"
+    }
+  ]
+}

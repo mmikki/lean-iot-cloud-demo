@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/simple/domains/mqtt.schema.json",
+  "title": "Configuration domain: mqtt",
+  "description": "The `settings` of the `mqtt` domain, owned by the client (CFG-8). They apply from the next connection (CFG-3). A setting left out keeps its built-in default. The limits keep a mistake in the cloud from making the device unreachable or flooding it.",
+  "type": "object",
+  "properties": {
+    "keep_alive_s": { "type": "integer", "minimum": 30, "maximum": 1200 },
+    "backoff": {
+      "type": "object",
+      "properties": {
+        "base_ms": { "type": "integer", "minimum": 100, "maximum": 60000 },
+        "max_ms": { "type": "integer", "minimum": 1000, "maximum": 3600000 },
+        "refused_ms": {
+          "description": "The delay after a refusal that retrying won't fix (CONN-9, REG-6).",
+          "type": "integer", "minimum": 60000, "maximum": 86400000
+        },
+        "refused_max_ms": {
+          "description": "The refused delay's largest limit: it doubles from refused_ms with each refusal in a row, up to this (CONN-10). Never over a day, so a refused device always tries again within one.",
+          "type": "integer", "minimum": 60000, "maximum": 86400000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    { "keep_alive_s": 300, "backoff": { "base_ms": 1000, "max_ms": 300000 } }
+  ]
+}

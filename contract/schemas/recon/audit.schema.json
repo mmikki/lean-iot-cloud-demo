@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/audit.schema.json",
+  "title": "Audit events",
+  "description": "On d2c/{serial}/cfg/audit: the local edits' events the cloud hasn't acknowledged, in order, and how many the device's queue had to drop (RCN-16). Sent again until acknowledged.",
+  "type": "object",
+  "required": [
+    "v",
+    "life",
+    "lost",
+    "events"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
+    },
+    "lost": {
+      "description": "Events the device lost, unsent, since it started counting: dropped by its full queue, or found damaged in storage.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "seq",
+          "domain",
+          "schema",
+          "n",
+          "e",
+          "before",
+          "after",
+          "at",
+          "licence"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "seq": {
+            "description": "The event's number, from 1, never reused by the device.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "domain": {
+            "$ref": "common.schema.json#/definitions/domainName"
+          },
+          "schema": {
+            "$ref": "common.schema.json#/definitions/schemaVersion"
+          },
+          "n": {
+            "$ref": "common.schema.json#/definitions/count"
+          },
+          "e": {
+            "description": "The domain's local edits with this one.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "before": {
+            "$ref": "common.schema.json#/definitions/hash"
+          },
+          "after": {
+            "$ref": "common.schema.json#/definitions/hash"
+          },
+          "at": {
+            "description": "When, in seconds since 1970 (UTC), as the technician's tool gave it.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "licence": {
+            "description": "The licence's ID, as the integrator's verifier gave it (RCN-15).",
+            "type": "string"
+          },
+          "reason": {
+            "description": "The tool's reason code, if it gave one: the product's own, passed through and never read (RCN-16).",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "life": 2731499201,
+      "lost": 0,
+      "events": [
+        {
+          "seq": 12,
+          "domain": "calibration",
+          "schema": 1,
+          "n": 2,
+          "e": 1,
+          "before": "37d743658ce947d10472af681040fc23",
+          "after": "d4c939d937001a2968f88687bf88f7ff",
+          "at": 1797160000,
+          "licence": "L-2026-0042",
+          "reason": 3
+        }
+      ]
+    }
+  ]
+}

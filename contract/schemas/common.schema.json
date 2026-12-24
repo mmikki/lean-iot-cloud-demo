@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/common.schema.json",
+  "title": "Common definitions",
+  "description": "Types shared by the device interface's payloads. Every string has a maximum length, so the device can read it into a fixed buffer.",
+  "definitions": {
+    "formatVersion": {
+      "description": "The payload format's own version. A receiver refuses a version it doesn't know.",
+      "type": "integer",
+      "const": 1
+    },
+    "serial": {
+      "description": "The device's identity: the IDevID's subject serialNumber (REG-2). It is a topic level, so it may not contain '/', '+', '#' or spaces. A well-designed serial number encodes the device type too.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "requestId": {
+      "description": "32 random bits for each connection, as 8 lower-case hexadecimal digits (REG-5). The same for every resend on one connection.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$"
+    },
+    "domainName": {
+      "description": "A configuration domain's name, also a topic level (CFG-1).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "domainVersion": {
+      "description": "A configuration domain's version, opaque to the device (CFG-4): a counter, say. The simple model keeps versions; the reconciled model reports content hashes instead (CFG-7, RCN-6). \"0\" means the device has none and runs on its built-in defaults (CFG-5).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:+=-]{1,64}$"
+    },
+    "reason": {
+      "description": "Why something was refused, for people and logs. Not for the receiver to parse.",
+      "type": "string",
+      "maxLength": 128
+    }
+  }
+}

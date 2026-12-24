@@ -1,0 +1,156 @@
+"""The demo factory: runs once, before anything else, and makes every key,
+certificate and password of this installation. FOR DEMONSTRATION ONLY: a
+real manufacturer's CA key is never on a computer like this one, and a real
+device makes its key in its secure element.
+
+Each directory under /out is a volume of its own, for one part alone:
+  ca       both CAs' keys, for the tests' extra devices; nothing else mounts it
+  db       PostgreSQL's administrator's password
+  setup    what db/setup.py needs: all database passwords, the operators', the devices' names
+  emqx     the broker's certificate, both CAs, its database password, the worker's API key
+  worker   the worker's certificate, the platform's CA, its passwords
+  web      its database password
+  devices  each device's token, and the platform's CA
+"""
+
+import datetime as dt
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import serialization as ser
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+OUT = Path(os.environ.get("DEMO_OUT", "/out"))
+MODULE = "/usr/lib/softhsm/libsofthsm2.so"
+# Who runs in each container, so that each can read its own files and no more.
+OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "ca": 0}
+PEM = ser.Encoding.PEM
+
+
+def certificate(name: str, public_key, issuer, *, ca=False, server=(), days=365) -> x509.Certificate:
+    issuer_key, issuer_cert = issuer
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name),
+                         x509.NameAttribute(NameOID.SERIAL_NUMBER, name)])
+    now = dt.datetime.now(dt.timezone.utc)
+    b = (x509.CertificateBuilder().subject_name(subject)
+         .issuer_name(issuer_cert.subject if issuer_cert else subject)
+         .public_key(public_key).serial_number(x509.random_serial_number())
+         .not_valid_before(now - dt.timedelta(hours=1)).not_valid_after(now + dt.timedelta(days=days))
+         .add_extension(x509.BasicConstraints(ca, 0 if ca else None), True)
+         .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), False)
+         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), False)
+         .add_extension(x509.KeyUsage(not ca, False, False, False, False, ca, ca, False, False), True))
+    if not ca:
+        use = ExtendedKeyUsageOID.SERVER_AUTH if server else ExtendedKeyUsageOID.CLIENT_AUTH
+        b = b.add_extension(x509.ExtendedKeyUsage([use]), False)
+    if server:
+        b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in server]), False)
+    return b.sign(issuer_key, hashes.SHA256())
+
+
+def new_ca(name: str):
+    key = ec.generate_private_key(ec.SECP256R1())
+    return key, certificate(name, key.public_key(), (key, None), ca=True, days=3650)
+
+
+def write(path: Path, data: bytes | str, mode=0o400) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+    path.chmod(mode)
+
+
+def write_pair(directory: Path, name: str, key, cert) -> None:
+    write(directory / f"{name}.pem", cert.public_bytes(PEM))
+    write(directory / f"{name}.key", key.private_bytes(PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+
+
+def device(directory: Path, serial: str, issuer) -> None:
+    """A device's token: its key is made in it and never leaves; the factory
+    signs a certificate for the public half."""
+    home = directory / serial
+    (home / "tokens").mkdir(parents=True)
+    (home / "state").mkdir()
+    conf = home / "softhsm2.conf"
+    conf.write_text(f"directories.tokendir = /devices/{serial}/tokens\nobjectstore.backend = file\n")
+    # While the factory works, the token is under OUT.
+    build = home / "build.conf"
+    build.write_text(f"directories.tokendir = {home}/tokens\nobjectstore.backend = file\n")
+    env = {**os.environ, "SOFTHSM2_CONF": str(build)}
+    pin = secrets.token_hex(8)
+
+    def run(*command: str) -> None:
+        done = subprocess.run(command, env=env, capture_output=True, text=True)
+        if done.returncode:
+            raise SystemExit(f"{serial}: {command[0]} failed: {done.stderr}")
+
+    tool = ("pkcs11-tool", "--module", MODULE, "--token-label", serial, "--login", "--pin", pin)
+    run("softhsm2-util", "--init-token", "--free", "--label", serial, "--so-pin", secrets.token_hex(8), "--pin", pin)
+    run(*tool, "--keypairgen", "--key-type", "EC:prime256v1", "--label", "idevid", "--id", "01", "--usage-sign")
+    run(*tool, "--read-object", "--type", "pubkey", "--id", "01", "--output-file", str(home / "pub.der"))
+    public = ser.load_der_public_key((home / "pub.der").read_bytes())
+    cert = certificate(serial, public, issuer, days=3650)
+    (home / "cert.der").write_bytes(cert.public_bytes(ser.Encoding.DER))
+    run(*tool, "--write-object", str(home / "cert.der"), "--type", "cert", "--label", "idevid", "--id", "01")
+    write(home / "pin", pin)
+    for f in ("pub.der", "cert.der", "build.conf"):
+        (home / f).unlink()
+
+
+def main() -> None:
+    if (OUT / "ca/done").exists():
+        print("factory: this installation has its keys already")
+        return
+    for d in OWNER:     # whatever a factory that was stopped half-way left behind
+        for f in (OUT / d).iterdir() if (OUT / d).exists() else ():
+            shutil.rmtree(f) if f.is_dir() else f.unlink()
+    manufacturer, platform = new_ca("Demo manufacturer CA"), new_ca("Demo platform CA")
+    maker, own = (c[1].public_bytes(PEM) for c in (manufacturer, platform))
+    write_pair(OUT / "ca", "manufacturer", *manufacturer)
+    write_pair(OUT / "ca", "platform", *platform)
+
+    password = {who: secrets.token_urlsafe(24) for who in ("admin", "worker", "web", "emqx")}
+    api_secret = secrets.token_urlsafe(24)
+    write(OUT / "db/admin-password", password["admin"])
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=["emqx"]))
+    write(OUT / "emqx/manufacturer-ca.pem", maker)
+    write(OUT / "emqx/platform-ca.pem", own)
+    write(OUT / "emqx/db-password", password["emqx"])
+    # The worker's key for EMQX's API: it may see, end and ban clients, no more.
+    write(OUT / "emqx/api-key", f"worker:{api_secret}:administrator:connections,access_control\n")
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    write_pair(OUT / "worker", "worker", key, certificate("worker", key.public_key(), platform))
+    write(OUT / "worker/platform-ca.pem", own)
+    write(OUT / "worker/db-password", password["worker"])
+    write(OUT / "worker/api-secret", api_secret)
+    write(OUT / "web/db-password", password["web"])
+
+    serials = [f"DEMO-{n:04}" for n in range(1, int(os.environ.get("DEMO_DEVICES", "3")) + 1)]
+    operators = {
+        "operator": {"password": secrets.token_urlsafe(9), "can_operate": True, "can_release": False},
+        "releaser": {"password": secrets.token_urlsafe(9), "can_operate": False, "can_release": True},
+    }
+    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": serials}))
+    for serial in serials:
+        device(OUT / "devices", serial, manufacturer)
+    write(OUT / "devices/platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
+
+    for d, uid in OWNER.items():
+        for f in ((OUT / d), *(OUT / d).rglob("*")):
+            os.chown(f, uid, uid)
+    write(OUT / "ca/done", "")
+    print(f"factory: made two CAs, {len(serials)} devices and new passwords")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

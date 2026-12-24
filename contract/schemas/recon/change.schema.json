@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/change.schema.json",
+  "title": "Change",
+  "description": "On c2d/{serial}/cfg/change: a domain's new content, for the state the cloud saw (RCN-8); or a rebase, which adopts the device's own content by its hash (RCN-9). The cloud sends it again while the device is connected and hasn't reported it applied.",
+  "type": "object",
+  "required": [
+    "v",
+    "domain",
+    "schema",
+    "n",
+    "expect"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "domain": {
+      "$ref": "common.schema.json#/definitions/domainName"
+    },
+    "schema": {
+      "$ref": "common.schema.json#/definitions/schemaVersion"
+    },
+    "n": {
+      "description": "The change's number in its domain.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "expect": {
+      "description": "The domain's `n` and `e` the change was made for.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "$ref": "common.schema.json#/definitions/count"
+      }
+    },
+    "content": {
+      "$ref": "common.schema.json#/definitions/content"
+    },
+    "rebase": {
+      "$ref": "common.schema.json#/definitions/hash"
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "content"
+      ]
+    },
+    {
+      "required": [
+        "rebase"
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "v": 1,
+      "domain": "debug",
+      "schema": 1,
+      "n": 1,
+      "expect": [
+        0,
+        0
+      ],
+      "content": "a1656c6576656ca2637265676564656275676764656661756c74656465627567"
+    },
+    {
+      "v": 1,
+      "domain": "calibration",
+      "schema": 1,
+      "n": 3,
+      "expect": [
+        2,
+        1
+      ],
+      "rebase": "d4c939d937001a2968f88687bf88f7ff"
+    }
+  ]
+}

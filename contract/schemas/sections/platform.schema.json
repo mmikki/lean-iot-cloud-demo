@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/sections/platform.schema.json",
+  "title": "Registration section: platform",
+  "description": "Written by the platform layer, as far as the platform knows it (REG-10). Every field is optional: a platform that knows nothing leaves the section out.",
+  "type": "object",
+  "properties": {
+    "model": { "description": "The product model, as the manufacturer names it.", "type": "string", "maxLength": 32 },
+    "hw": { "description": "The hardware revision.", "type": "string", "maxLength": 32 },
+    "fw": { "description": "The firmware's version.", "type": "string", "maxLength": 32 },
+    "boot": {
+      "type": "object",
+      "properties": {
+        "count": { "description": "Boots since manufacture, if the platform counts them.", "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "reason": {
+          "description": "Why the device last started.",
+          "enum": ["power_on", "reset", "watchdog", "fault", "brownout", "update", "unknown"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

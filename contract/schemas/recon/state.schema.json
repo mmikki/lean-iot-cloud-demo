@@ -1,0 +1,156 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/state.schema.json",
+  "title": "State report",
+  "description": "The device's report of its domains, on d2c/{serial}/cfg/state (RCN-7): all of them in a full report, at each connection; after a change or a local edit, the ones it changed. Sent again, with what the domains have then and a new `seq`, until acknowledged.",
+  "type": "object",
+  "required": [
+    "v",
+    "seq",
+    "life",
+    "domains"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "seq": {
+      "$ref": "common.schema.json#/definitions/reportNumber"
+    },
+    "full": {
+      "description": "Present, and true, in a full report: every domain the device keeps.",
+      "const": true
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
+    },
+    "domains": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.schema.json#/definitions/domainName"
+      },
+      "additionalProperties": {
+        "description": "A domain's state (RCN-6).",
+        "type": "object",
+        "required": [
+          "schema",
+          "content",
+          "n",
+          "e"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "$ref": "common.schema.json#/definitions/schemaVersion"
+          },
+          "content": {
+            "$ref": "common.schema.json#/definitions/hash"
+          },
+          "n": {
+            "$ref": "common.schema.json#/definitions/count"
+          },
+          "e": {
+            "$ref": "common.schema.json#/definitions/count"
+          },
+          "from": {
+            "description": "After a firmware update converted the domain: the schema and content it was converted from (RCN-13). Only in the first full report after it.",
+            "type": "object",
+            "required": [
+              "schema",
+              "content"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "schema": {
+                "$ref": "common.schema.json#/definitions/schemaVersion"
+              },
+              "content": {
+                "$ref": "common.schema.json#/definitions/hash"
+              }
+            }
+          },
+          "rejected": {
+            "description": "A change the device applied, couldn't keep, and took back (RCN-22): its number. The domain is back at the state before the change, or at its initial content at n 0. In every report of the domain until the next change is applied: the cloud holds the domain for its agent and never sends that change again by itself.",
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "rejected": {
+      "description": "The `n` of a change the device rejected for itself: its content isn't valid in its schema, or a rebase whose hash isn't the device's content (RCN-8, RCN-9).",
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "seq": 65537,
+      "full": true,
+      "life": 2731499201,
+      "domains": {
+        "debug": {
+          "schema": 1,
+          "content": "6875cb03321d95b26888223eca168e39",
+          "n": 0,
+          "e": 0
+        },
+        "telemetry": {
+          "schema": 1,
+          "content": "c19a797fa1fd590cd2e5b42d1cf5f246",
+          "n": 0,
+          "e": 0
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 196649,
+      "full": true,
+      "life": 2731499201,
+      "domains": {
+        "calibration": {
+          "schema": 3,
+          "content": "d4c939d937001a2968f88687bf88f7ff",
+          "n": 7,
+          "e": 1,
+          "from": {
+            "schema": 2,
+            "content": "37d743658ce947d10472af681040fc23"
+          }
+        }
+      }
+    },
+    {
+      "v": 1,
+      "seq": 65538,
+      "life": 2731499201,
+      "domains": {
+        "debug": {
+          "schema": 1,
+          "content": "6875cb03321d95b26888223eca168e39",
+          "n": 0,
+          "e": 0
+        }
+      },
+      "rejected": 1
+    },
+    {
+      "v": 1,
+      "seq": 196700,
+      "full": true,
+      "life": 2731499201,
+      "domains": {
+        "mqtt": {
+          "schema": 1,
+          "content": "c19a797fa1fd590cd2e5b42d1cf5f246",
+          "n": 0,
+          "e": 0,
+          "rejected": 3
+        }
+      }
+    }
+  ]
+}

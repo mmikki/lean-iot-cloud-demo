@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/common.schema.json",
+  "title": "Configuration reconciliation: definitions",
+  "description": "What the reconciliation messages share (docs/config-reconciliation.md, RCN-1 to RCN-19). The messages are deterministic CBOR (RFC 8949, section 4.2.1), not JSON. These schemas describe CBOR's data model as JSON Schema can: a CBOR byte string is shown, and checked, as a string of its bytes in lower-case hex (api/check_api.py, cbor_as_json). Every other item is as JSON has it.",
+  "definitions": {
+    "formatVersion": {
+      "$ref": "../common.schema.json#/definitions/formatVersion"
+    },
+    "domainName": {
+      "description": "A reconciled domain's name. The device's build may take fewer characters (RECON_NAME_BYTES, 15 by default).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "schemaVersion": {
+      "description": "The version of a domain's schema, from 1. A firmware update may move a domain to a later one (design, 2.7).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "count": {
+      "description": "A count: `n`, the changes from the cloud a domain has had, or `e`, its local edits since the last one (design, 2.1).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "hash": {
+      "description": "A CBOR byte string of 16 bytes: the first 128 bits of the SHA-256 of a content (RCN-6).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "content": {
+      "description": "A CBOR byte string: a domain's content, itself deterministic CBOR, at most the device's `domain_bytes` (RCN-17). The empty map, a0, is a domain without configuration (design, 2.4).",
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})+$"
+    },
+    "reportNumber": {
+      "description": "A state report's number: the start's block times 65536, plus a count (RCN-7). Never reused by a device.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "life": {
+      "description": "The device's storage's life, random and not 0, taken when the device starts with no counters: new, reset or lost storage (design, 2.3). Report and audit numbers are a life's; the cloud starts them again at a new life, and a late copy from a life it has seen before changes nothing.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    }
+  }
+}

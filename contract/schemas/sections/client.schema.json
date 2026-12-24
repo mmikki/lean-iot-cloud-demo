@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/sections/client.schema.json",
+  "title": "Registration section: client",
+  "description": "Written by the client library (REG-10). `max_packet` is the largest MQTT packet the device can receive: the cloud keeps every message to the device within it (CFG-9).",
+  "type": "object",
+  "required": ["version", "mqtt", "tls", "max_packet"],
+  "properties": {
+    "version": { "description": "The client library's version.", "type": "string", "maxLength": 32 },
+    "mqtt": { "description": "The MQTT version in use on this connection.", "enum": ["3.1.1", "5"] },
+    "tls": { "description": "The TLS version in use on this connection.", "enum": ["1.2", "1.3"] },
+    "max_packet": { "type": "integer", "minimum": 128, "maximum": 268435455 }
+  },
+  "additionalProperties": false
+}

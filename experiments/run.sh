@@ -11,8 +11,8 @@ podman build -q -t $img . >/dev/null
 podman run --rm -v "$PWD:/work:z" $img python experiments/pki.py $run/pki
 secret() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 api=$(secret) dbpw=$(secret) admin=$(secret)
-printf %s "$dbpw" > $run/secrets/emqx-db
-printf 'worker:%s:administrator\n' "$api" > $run/secrets/emqx-api-key
+printf %s "$dbpw" > $run/secrets/db-password
+printf 'worker:%s:administrator:connections,access_control\n' "$api" > $run/secrets/api-key
 chmod 644 $run/secrets/*
 podman network create $n >/dev/null
 podman run -d --name $n-db --network $n --network-alias db -e POSTGRES_DB=demo -e POSTGRES_PASSWORD="$admin" \

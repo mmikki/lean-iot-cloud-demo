@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/simple/domains/debug.schema.json",
+  "title": "Configuration domain: debug",
+  "description": "The `settings` of the `debug` domain, owned by the client (CFG-8): log levels at run time, within what the build kept (LOG-3). A level the build left out is applied as the most detailed level it kept, and that is not a refusal. `default` sets every module; each other name is a module of docs/log-events.md, and any other name refuses the whole domain (CFG-2). A module left out gets the default, and without one the build's level: the domain is the whole of the levels, not a change to them.",
+  "type": "object",
+  "properties": {
+    "level": {
+      "type": "object",
+      "properties": {
+        "default": { "$ref": "#/definitions/level" }
+      },
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,15}$" },
+      "additionalProperties": { "$ref": "#/definitions/level" },
+      "maxProperties": 16
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "level": { "enum": ["off", "error", "warn", "info", "debug"] }
+  },
+  "examples": [
+    { "level": { "default": "info", "reg": "debug" } }
+  ]
+}

@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/register.schema.json",
+  "title": "Registration",
+  "description": "What the device sends on d2c/{serial}/register on every connection (REG-4, REG-9). The cloud takes the device's identity from the connection, never from this payload: `serial` is only for cross-checking.",
+  "type": "object",
+  "required": [
+    "v",
+    "req",
+    "serial",
+    "client",
+    "config"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "req": {
+      "$ref": "common.schema.json#/definitions/requestId"
+    },
+    "serial": {
+      "$ref": "common.schema.json#/definitions/serial"
+    },
+    "client": {
+      "$ref": "sections/client.schema.json"
+    },
+    "platform": {
+      "$ref": "sections/platform.schema.json"
+    },
+    "config": {
+      "description": "The device's configuration model: the reconciliation module's announcement, the default, or, in the simple model kept for teaching, the versions of its domains.",
+      "oneOf": [
+        {
+          "description": "The reconciled model, the default (docs/config-reconciliation.md, 2.11): the model, and the limits of this device's build, which the cloud checks a change against before it sends it. The domains themselves come in the module's full report, on d2c/{serial}/cfg/state.",
+          "type": "object",
+          "required": [
+            "model",
+            "domains",
+            "domain_bytes",
+            "local_edits",
+            "audit_events",
+            "max_packet"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "const": "recon"
+            },
+            "domains": {
+              "description": "The most domains the device keeps.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 255
+            },
+            "domain_bytes": {
+              "description": "The largest content of a domain, in bytes of deterministic CBOR.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "local_edits": {
+              "description": "Whether the device's build takes local edits at all.",
+              "type": "boolean"
+            },
+            "audit_events": {
+              "description": "The local edits' events the device keeps until the cloud acknowledges them.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "max_packet": {
+              "description": "The largest message the device sends, in bytes: a report, a content or the audit.",
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 268435455
+            },
+            "state": {
+              "description": "A digest of every domain the device keeps (RCN-4): the first 16 bytes of the SHA-256 of the deterministic CBOR map of each domain's name to the array of its schema and its content's hash, `{name: [schema, hash]}`, in lower-case hex. The cloud computes the same over what it intends for the device: equal, it may answer `stored` at once; different, it holds the device until the full report has put it right (REG-13). Absent from a device built before it: compare the full report instead.",
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        },
+        {
+          "description": "The simple model (api-design.md, section 25), kept for teaching: the version of each configuration domain the device has (CFG-4), so the cloud sends only what differs. A domain the device knows but has no configuration for has \"0\": for a domain that controls capabilities, such as telemetry or the forwarder's rules, that means they are off until the cloud enables them; for the client's own `mqtt` and `debug`, that the built-in values apply (CFG-10).",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "common.schema.json#/definitions/domainName"
+          },
+          "additionalProperties": {
+            "$ref": "common.schema.json#/definitions/domainVersion"
+          },
+          "maxProperties": 16
+        }
+      ]
+    }
+  },
+  "propertyNames": {
+    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+  },
+  "additionalProperties": {
+    "description": "A section the application adds (REG-10): one JSON object, which this schema doesn't describe. The application's own interface document does.",
+    "type": "object"
+  },
+  "maxProperties": 16,
+  "examples": [
+    {
+      "v": 1,
+      "req": "9c1f2a07",
+      "serial": "SX100-000300",
+      "client": {
+        "version": "0.5.0",
+        "mqtt": "5",
+        "tls": "1.3",
+        "max_packet": 1024
+      },
+      "platform": {
+        "model": "sensor-x",
+        "fw": "1.2.0",
+        "boot": {
+          "count": 17,
+          "reason": "watchdog"
+        }
+      },
+      "app": {
+        "version": "0.4.1"
+      },
+      "config": {
+        "model": "recon",
+        "domains": 16,
+        "domain_bytes": 512,
+        "local_edits": true,
+        "audit_events": 32,
+        "max_packet": 1920,
+        "state": "a1a061e3e9e25c1f9ffc19c037de3299"
+      }
+    },
+    {
+      "v": 1,
+      "req": "9c1f2a07",
+      "serial": "SX100-000300",
+      "client": {
+        "version": "0.5.0",
+        "mqtt": "5",
+        "tls": "1.3",
+        "max_packet": 1024
+      },
+      "platform": {
+        "model": "sensor-x",
+        "fw": "1.2.0",
+        "boot": {
+          "count": 17,
+          "reason": "watchdog"
+        }
+      },
+      "app": {
+        "version": "0.4.1"
+      },
+      "config": {
+        "debug": "0",
+        "mqtt": "0",
+        "telemetry": "0"
+      }
+    }
+  ]
+}

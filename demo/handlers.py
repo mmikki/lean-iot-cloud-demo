@@ -1,0 +1,275 @@
+"""What the back end does with a device's message, and with an operator's
+request. Each is one transaction that locks the device's row first; what it
+returns is sent after the commit: store, then answer."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import uuid
+from dataclasses import dataclass
+
+import dcbor
+from cloud import REJECTED, Cloud
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+from . import config_store
+from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
+from .telemetry import TelemetrySink, readings
+
+# What a device gets when it is released for the first time: its telemetry
+# is off until the cloud turns it on.
+FIRST_CONFIG = {"telemetry": (1, {"enabled": True, "interval_s": 5})}
+COMMAND_RETRY_S = 10
+KEEP_REGISTRATIONS = 20
+CONFIG_TYPES = ("state", "content", "audit")
+
+
+@dataclass
+class Send:
+    topic: str
+    payload: bytes
+    qos: int = 0
+    expires_s: int | None = None
+
+
+def alarm(db: Connection, serial: str, kind: str, detail: str) -> None:
+    db.execute("INSERT INTO platform.alarm (serial, kind, detail) VALUES (%s, %s, %s) ON CONFLICT (serial, kind) "
+               "WHERE closed_at IS NULL DO UPDATE SET count = platform.alarm.count + 1, last_at = now(), "
+               "detail = excluded.detail", (serial, kind, detail[:500]))
+
+
+def audit(db: Connection, actor: str, action: str, serial: str | None, **detail) -> None:
+    db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
+               (actor, action, serial, Jsonb(detail)))
+
+
+class Handlers:
+    def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.timezone.utc)):
+        self.db, self.sink, self.now = db, sink, now
+
+    # --- From devices ------------------------------------------------------------
+
+    def message(self, topic: str, payload: bytes) -> list[Send]:
+        """The serial number is the topic's: the broker let nobody else
+        publish there. A message we can't take is an alarm, not a crash."""
+        parts = topic.split("/")
+        if len(parts) < 3 or parts[0] != "d2c" or not SERIAL.fullmatch(parts[1]):
+            return []
+        serial, rest = parts[1], "/".join(parts[2:])
+        try:
+            with self.db.transaction():
+                access = self._lock(serial)
+                if access == "blocked":
+                    return []       # on its way when it was shut out
+                if rest == "register":
+                    return self._register(serial, access, payload)
+                if parts[2] == "cfg" and len(parts) == 4 and parts[3] in CONFIG_TYPES:
+                    return self._config(serial, parts[3], payload)
+                if access != "released":
+                    return []       # the broker refuses these; one may have been on its way
+                if rest in ("telemetry", "event"):
+                    self.sink.store(readings(serial, self._numbers(rest, payload), self.now()))
+                elif rest == "reply":
+                    self._reply(serial, payload)
+                return []
+        except Invalid as e:
+            with self.db.transaction():
+                self._lock(serial)
+                alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e}")
+            return []
+
+    def _numbers(self, rest: str, payload: bytes) -> dict:
+        message = read_json(payload, 2048)
+        if rest == "event":         # a button's press: its number, among names
+            return {f"{rest}_{k}"[:32]: v for k, v in message.items() if isinstance(v, int) and not isinstance(v, bool)}
+        return message
+
+    def _lock(self, serial: str) -> str:
+        """The device's row, locked: one writer for each device. A device we
+        didn't know is added, limited, and an alarm."""
+        row = self.db.execute("UPDATE platform.device SET seen_at = now() WHERE serial = %s RETURNING access",
+                              (serial,)).fetchone()
+        if row is None:
+            self.db.execute("INSERT INTO platform.device (serial, expected, seen_at) VALUES (%s, false, now())", (serial,))
+            alarm(self.db, serial, "unknown_device", "it has a certificate we trust, but the factory never told us of it")
+            audit(self.db, "worker", "device_appeared", serial)
+            return "limited"
+        return row[0]
+
+    def _register(self, serial: str, access: str, payload: bytes) -> list[Send]:
+        body = read_json(payload)
+        check("register", body)
+        if body["serial"] != serial:
+            answer, reason = "refused", "the serial number isn't the certificate's"
+            alarm(self.db, serial, "serial_mismatch", f"it registers as {body['serial']}")
+        elif access == "released":
+            answer, reason = "stored", None
+        else:
+            answer, reason = "hold", "not released"
+        row = self.db.execute(
+            "INSERT INTO platform.registration (serial, req, body, answer) VALUES (%s, %s, %s, %s) ON CONFLICT "
+            "(serial, req) DO UPDATE SET answer = excluded.answer, answered_at = now() RETURNING id",
+            (serial, body["req"], Jsonb(body), answer)).fetchone()
+        self.db.execute("UPDATE platform.device SET registration = %s, online = true WHERE serial = %s", (row[0], serial))
+        self.db.execute("DELETE FROM platform.registration WHERE serial = %s AND id <= (SELECT id FROM "
+                        "platform.registration WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
+                        (serial, serial, KEEP_REGISTRATIONS))
+        if answer != "refused" and body["config"].get("model") == "recon":
+            with self._cloud(serial) as cloud:
+                cloud.registered(serial, body["config"])
+        return [self.registration_answer(serial, body["req"], answer, reason)]
+
+    def registration_answer(self, serial: str, req: str, answer: str, reason: str | None) -> Send:
+        message = {"v": 1, "req": req, "result": answer, "time": self.now().strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if reason:
+            message["reason"] = reason
+        check("register-ack", message)
+        return Send(f"c2d/{serial}/register/ack", _json(message))
+
+    def _reply(self, serial: str, payload: bytes) -> None:
+        body = read_json(payload, 2048)
+        try:
+            ident = uuid.UUID(hex=str(body.get("id")))
+        except ValueError:
+            raise Invalid("a reply without a command's ID") from None
+        self.db.execute("UPDATE platform.command SET state = 'answered', answer = %s, answered_at = now() "
+                        "WHERE id = %s AND serial = %s AND state IN ('sent', 'expired')", (Jsonb(body), ident, serial))
+
+    # --- Configuration --------------------------------------------------------------
+
+    def _cloud(self, serial: str) -> _OneDevice:
+        return _OneDevice(self.db, serial)
+
+    def _config(self, serial: str, kind: str, payload: bytes) -> list[Send]:
+        if len(payload) > 65536:
+            raise Invalid("too large")
+        try:
+            message = dcbor.decode(payload)
+            if dcbor.encode(message) != payload:
+                raise Invalid("not deterministic CBOR")
+        except Invalid:
+            raise
+        except Exception as e:      # the decoder is the proof of concept's: it raises what it meets
+            raise Invalid(f"not CBOR: {type(e).__name__}") from None
+        check(f"recon/{kind}", cbor_as_json(message))
+        if kind == "content" and message["domain"] not in self._domains(serial):
+            raise Invalid("the content of a domain it never reported")
+        with self._cloud(serial) as cloud:
+            before = dict(cloud.devices[serial].status)
+            cloud.receive(serial, kind, message)
+            for domain, status in cloud.devices[serial].status.items():
+                if status == REJECTED and before.get(domain) != REJECTED:
+                    alarm(self.db, serial, "config_rejected", f"{domain}: the device refused our change, or took it back")
+        return cloud.sends(serial)
+
+    def _domains(self, serial: str) -> set[str]:
+        return {d for d, in self.db.execute("SELECT domain FROM platform.config_domain WHERE serial = %s", (serial,))}
+
+    def resend_config(self) -> list[Send]:
+        """The timer: changes and fetches not answered yet, for devices that
+        are connected."""
+        out = []
+        for serial, in self.db.execute(
+                "SELECT DISTINCT serial FROM platform.config_domain JOIN platform.device USING (serial) "
+                "WHERE online AND access <> 'blocked' AND status IN ('pending', 'fetching')").fetchall():
+            with self.db.transaction():
+                self._lock_only(serial)
+                with self._cloud(serial) as cloud:
+                    cloud.resend(serial)
+            out += cloud.sends(serial)
+        return out
+
+    def _lock_only(self, serial: str) -> str:
+        return self.db.execute("SELECT access FROM platform.device WHERE serial = %s FOR UPDATE", (serial,)).fetchone()[0]
+
+    # --- Commands ----------------------------------------------------------------------
+
+    def commands(self) -> list[Send]:
+        """Those whose time has come, for devices that are released, connected
+        and registered. Sent again, with the same ID, until answered."""
+        with self.db.transaction():
+            self.db.execute("UPDATE platform.command SET state = 'expired' "
+                            "WHERE state IN ('waiting', 'sent') AND expires_at <= now()")
+            rows = self.db.execute(
+                "UPDATE platform.command c SET state = 'sent', attempts = attempts + 1, "
+                "next_try_at = now() + make_interval(secs => %s) FROM platform.device d "
+                "JOIN platform.registration r ON r.id = d.registration "
+                "WHERE d.serial = c.serial AND c.state IN ('waiting', 'sent') AND c.next_try_at <= now() "
+                "AND d.access = 'released' AND d.online AND r.answer = 'stored' "
+                "RETURNING c.id, c.serial, c.body, extract(epoch FROM c.expires_at - now())",
+                (COMMAND_RETRY_S,)).fetchall()
+        return [Send(f"c2d/{serial}/cmd", _json({**body, "id": ident.hex}), 1, max(1, int(left)))
+                for ident, serial, body, left in rows]
+
+    # --- Who comes and goes ---------------------------------------------------------------
+
+    TAKEOVERS, TAKEOVERS_IN = 2, "30 minutes"
+
+    def presence(self, serial: str, connected: bool, reason: str = "") -> None:
+        if not SERIAL.fullmatch(serial):
+            return
+        with self.db.transaction():
+            if connected:
+                access = self._lock(serial)
+                self.db.execute("UPDATE platform.device SET online = true WHERE serial = %s", (serial,))
+                recent = self._count(serial, "connected", "5 minutes")
+                if recent > 10:
+                    alarm(self.db, serial, "flapping", f"{recent} connections in 5 minutes")
+                del access
+            elif reason in ("discarded", "takenover"):
+                # Its session was taken by another connection of the same
+                # identity: once is a device back before the broker missed
+                # it; again and again, two devices with one identity.
+                n = self._count(serial, "taken_over", self.TAKEOVERS_IN)
+                if n >= self.TAKEOVERS:
+                    alarm(self.db, serial, "clone", f"its session was taken over {n} times in {self.TAKEOVERS_IN}: "
+                          "two devices with one identity, or a very poor network")
+            else:
+                self.db.execute("UPDATE platform.device SET online = false WHERE serial = %s", (serial,))
+
+    def _count(self, serial: str, event: str, within: str) -> int:
+        self.db.execute("INSERT INTO platform.presence (serial, event) VALUES (%s, %s)", (serial, event))
+        return self.db.execute("SELECT count(*) FROM platform.presence WHERE serial = %s AND event = %s "
+                               "AND at > now() - %s::interval", (serial, event, within)).fetchone()[0]
+
+
+class _OneDevice:
+    """The proof of concept's cloud with one device in it, loaded from the
+    database and saved to it: `with ... as cloud`, in a transaction that has
+    locked the device's row."""
+
+    def __init__(self, db: Connection, serial: str):
+        self.db, self.serial = db, serial
+        self.cloud = Cloud()
+        self.cloud.contents = config_store.Contents(db)
+        self.cloud.devices[serial] = config_store.load(db, serial, self.cloud.contents)
+
+        def sends(serial: str) -> list[Send]:
+            out = []
+            for _, kind, message in self.cloud.out:
+                check(f"recon/{kind.replace('/', '-')}", cbor_as_json(message))
+                out.append(Send(f"c2d/{serial}/cfg/{kind}", dcbor.encode(message)))
+            return out
+        self.cloud.sends = sends
+
+    def __enter__(self) -> Cloud:
+        return self.cloud
+
+    def __exit__(self, kind, *_) -> None:
+        if kind is None:
+            config_store.save(self.db, self.cloud.devices[self.serial], self.cloud.contents)
+
+
+def _json(message: dict) -> bytes:
+    return json.dumps(message, separators=(",", ":")).encode()
+
+
+def valid_domain(name: str) -> bool:
+    return NAME.fullmatch(name) is not None
+
+
+def token_hash(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()

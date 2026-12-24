@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/domains/debug.schema.json",
+  "title": "Reconciled domain: debug",
+  "description": "The content of the `debug` domain, a CBOR map owned by the client and present on every device that reconciles its configuration: log levels at run time, within what the build kept (LOG-3). Applied at once, and kept as every domain is. `default` sets every module; each other name is a module of docs/log-events.md, and any other name, or any other setting, makes the content invalid for the device (RCN-8). A module left out gets the default, and without one the build's level: the content is the whole of the levels, and the empty map is the build's.",
+  "type": "object",
+  "properties": {
+    "level": {
+      "type": "object",
+      "properties": {
+        "default": { "$ref": "#/definitions/level" }
+      },
+      "propertyNames": { "enum": ["default", "core", "identity", "reg", "fwd", "pal", "recon"] },
+      "additionalProperties": { "$ref": "#/definitions/level" }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "level": { "enum": ["off", "error", "warn", "info", "debug"] }
+  },
+  "examples": [
+    {},
+    { "level": { "default": "info", "reg": "debug" } }
+  ]
+}

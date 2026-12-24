@@ -1,0 +1,108 @@
+# FOR DEMONSTRATION ONLY. Not for production: docs/production.md.
+# EMQX is under the Business Source License: one node is free to run, a
+# cluster isn't. Start with ./demo.sh up.
+name: lean-iot-cloud-demo
+
+x-back-end: &back-end
+  image: localhost/lean-iot-cloud-demo:dev
+  build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  networks: [inside]
+
+services:
+  # factory and setup end when they are done; ./demo.sh up runs them in order.
+  factory:          # once: every key, certificate and password
+    profiles: [once]
+    image: localhost/lean-iot-cloud-demo-device:dev
+    build: device
+    command: [python3, /usr/local/lib/demo/factory.py]
+    network_mode: none
+    environment: { DEMO_DEVICES: "${DEMO_DEVICES:-3}" }
+    volumes:
+      - ca:/out/ca
+      - db-secrets:/out/db
+      - setup-secrets:/out/setup
+      - emqx-secrets:/out/emqx
+      - worker-secrets:/out/worker
+      - web-secrets:/out/web
+      - devices:/out/devices
+
+  db:
+    image: docker.io/library/postgres:18
+    environment:
+      POSTGRES_DB: demo
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin-password
+    volumes: [db-secrets:/run/secrets:ro, db-data:/var/lib/postgresql]
+    networks: [inside]
+    healthcheck: { test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, postgres, -d, demo], interval: 2s, retries: 30 }
+    restart: unless-stopped
+
+  setup:            # once: the tables, the operators, the devices
+    <<: *back-end
+    profiles: [once]
+    user: "10003"
+    command: [python, db/setup.py]
+    volumes: [setup-secrets:/run/setup:ro]
+
+  emqx:
+    image: docker.io/emqx/emqx:6.3.3
+    environment: { EMQX_SECURITY_PROFILE: hardened }
+    # The cookie and the dashboard's password are made at each start, and
+    # told to nobody: the demo uses neither.
+    entrypoint: [sh, -c]
+    command:
+      - |
+        r() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
+        EMQX_NODE__COOKIE=$$(r) EMQX_DASHBOARD__DEFAULT_PASSWORD=$$(r)
+        export EMQX_NODE__COOKIE EMQX_DASHBOARD__DEFAULT_PASSWORD
+        exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
+    volumes: [./broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro, emqx-secrets:/run/secrets:ro, emqx-data:/opt/emqx/data]
+    networks: [inside]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck: { test: [CMD, /opt/emqx/bin/emqx, ctl, status], interval: 5s, timeout: 10s, retries: 20 }
+    restart: unless-stopped
+
+  worker:
+    <<: *back-end
+    user: "10001"
+    command: [python, -m, demo.worker]
+    volumes: [worker-secrets:/run/secrets:ro]
+    depends_on: { emqx: { condition: service_healthy } }
+    restart: unless-stopped
+
+  web:
+    <<: *back-end
+    user: "10002"
+    command: [uvicorn, --factory, "demo.web:app", --host, 0.0.0.0, --port, "8080", --no-server-header, --no-access-log]
+    volumes: [web-secrets:/run/secrets:ro]
+    networks: [inside, web]
+    ports: ["127.0.0.1:${DEMO_PORT:-8080}:8080"]      # this computer only
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  devices:
+    image: localhost/lean-iot-cloud-demo-device:dev
+    user: "10004"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    volumes: [devices:/devices]
+    networks: [inside]
+    depends_on: { emqx: { condition: service_healthy } }
+    restart: unless-stopped
+
+networks:
+  inside: { internal: true }        # no way out to the internet
+  web: {}
+
+volumes:
+  ca:
+  db-secrets:
+  setup-secrets:
+  emqx-secrets:
+  worker-secrets:
+  web-secrets:
+  devices:
+  db-data:
+  emqx-data:

@@ -1,0 +1,386 @@
+"""The web part: the API (api/openapi.yaml) and the pages. It never talks to
+the broker: what must reach a device is a row the worker takes.
+FOR DEMONSTRATION ONLY.
+
+    uvicorn --factory demo.web:app
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+import dcbor
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as InPath
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .config_store import from_json
+
+STATIC = Path(__file__).parent / "static"
+SESSION_HOURS = 8
+Serial = Annotated[str, InPath(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")]
+Domain = Annotated[str, InPath(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+Limit = Annotated[int, Query(ge=1, le=200)]
+Ident = Annotated[int, InPath(ge=1, le=2**62)]
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SignIn(Body):
+    name: str = Field(max_length=32)
+    password: str = Field(max_length=200)
+
+
+class AccessChange(Body):
+    action: Literal["release", "hold", "block", "unblock"]
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class NewCommand(Body):
+    do: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,32}$")
+    on: bool | None = None
+    expires_in_s: int = Field(60, ge=1, le=86400)
+
+
+class Configure(Body):
+    schema_: int = Field(alias="schema", ge=1, le=2**31 - 1)
+    content: dict
+
+
+class Resolve(Body):
+    how: Literal["adopt", "revert", "replace"]
+    reported: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=2, max_length=2)]
+    content: dict | None = None
+
+    @model_validator(mode="after")
+    def _content(self):
+        if (self.how == "replace") != (self.content is not None):
+            raise ValueError("content goes with replace, and only with it")
+        return self
+
+
+def connect():
+    password = Path(os.environ.get("SECRETS_DIR", "/run/secrets")) / "db-password"
+    return psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_web",
+                           password=password.read_text().strip(), row_factory=dict_row, connect_timeout=5)
+
+
+@contextmanager
+def database():
+    with connect() as db:       # one for each request: enough for a demo
+        yield db
+
+
+def token_hash(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+def password_ok(password: str, stored: str) -> bool:
+    _, salt, want = stored.split("$")
+    got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**15, r=8, p=1, maxmem=2**26)
+    return hmac.compare_digest(got, bytes.fromhex(want))
+
+
+NOBODY = "scrypt$" + "00" * 16 + "$" + "00" * 64      # as slow as a real one, and never right
+
+
+class Attempts:
+    """At most `most` failed sign-ins a minute, for everybody together."""
+
+    def __init__(self, most: int = 10):
+        self.most, self.failed, self.lock = most, [], threading.Lock()
+
+    def allowed(self) -> bool:
+        with self.lock:
+            self.failed = [t for t in self.failed if t > time.monotonic() - 60]
+            return len(self.failed) < self.most
+
+    def fail(self) -> None:
+        with self.lock:
+            self.failed.append(time.monotonic())
+
+
+def signed_in(request: Request) -> dict:
+    token = request.cookies.get("session", "")
+    with database() as db:
+        who = db.execute("SELECT o.name, o.can_operate, o.can_release, s.csrf, s.expires_at FROM platform.session s "
+                         "JOIN platform.operator o ON o.name = s.operator WHERE s.token_hash = %s AND s.expires_at > now()",
+                         (token_hash(token),)).fetchone()
+    if who is None:
+        raise HTTPException(401, "Sign in first")
+    if request.method != "GET" and not hmac.compare_digest(request.headers.get("x-csrf-token", "").encode(), who["csrf"].encode()):
+        raise HTTPException(403, "The X-CSRF-Token header is missing or wrong")
+    return who
+
+
+Who = Annotated[dict, Depends(signed_in)]
+
+
+def may(who: dict, what: str) -> None:
+    if not who[f"can_{what}"]:
+        raise HTTPException(403, f"{who['name']} doesn't have the authority to {what}")
+
+
+def the_device(db, serial: str) -> None:
+    if db.execute("SELECT 1 FROM platform.device WHERE serial = %s", (serial,)).fetchone() is None:
+        raise HTTPException(404, "No such device")
+
+
+def as_json(content: bytes | None) -> dict | None:
+    """A configuration's CBOR, for people: bytes in hex."""
+    def plain(v):
+        if isinstance(v, bytes):
+            return v.hex()
+        if isinstance(v, dict):
+            return {k: plain(x) for k, x in v.items()}
+        return [plain(x) for x in v] if isinstance(v, list) else v
+    return None if content is None else plain(dcbor.decode(content))
+
+
+def ask(db, kind: str, serial: str, args: dict, who: dict) -> dict:
+    the_device(db, serial)
+    row = db.execute("INSERT INTO platform.request (kind, serial, args, requested_by) VALUES (%s, %s, %s, %s) "
+                     "RETURNING id", (kind, serial, Jsonb(args), who["name"])).fetchone()
+    return get_request(db, row["id"])
+
+
+def get_request(db, ident: int) -> dict:
+    row = db.execute("SELECT id, kind, serial, requested_by, requested_at, state, result FROM platform.request "
+                     "WHERE id = %s", (ident,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "No such request")
+    return row
+
+
+DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, "
+          "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
+          "FROM platform.device d ")
+COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
+ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
+
+
+def app() -> FastAPI:
+    api = FastAPI(title="lean-iot-cloud-demo", docs_url=None, redoc_url=None, openapi_url=None)
+    attempts = Attempts()
+
+    @api.middleware("http")
+    async def headers(request: Request, call_next):
+        r = await call_next(request)
+        r.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; " \
+            "connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["Referrer-Policy"] = "no-referrer"
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @api.exception_handler(HTTPException)
+    async def refused(_request, e: HTTPException):
+        return JSONResponse({"error": e.detail}, e.status_code)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(_request, e: RequestValidationError):
+        first = e.errors()[0]
+        return JSONResponse({"error": f"{'.'.join(map(str, first['loc'][1:]))}: {first['msg']}"}, 422)
+
+    @api.exception_handler(psycopg.OperationalError)
+    async def no_database(_request, _e):
+        return JSONResponse({"error": "The database doesn't answer"}, 503)
+
+    v = "/api/v1"
+
+    @api.post(f"{v}/session")
+    def sign_in(body: SignIn, response: Response) -> dict:
+        if not attempts.allowed():
+            raise HTTPException(429, "Too many failed attempts. Wait a minute")
+        with database() as db:
+            row = db.execute("SELECT * FROM platform.operator WHERE name = %s", (body.name,)).fetchone()
+            if not password_ok(body.password, row["password_hash"] if row else NOBODY):
+                attempts.fail()
+                db.execute("INSERT INTO platform.audit (actor, action) VALUES ('web', 'sign_in_failed')")
+                db.commit()
+                raise HTTPException(401, "The name or the password is wrong")
+            token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=SESSION_HOURS)
+            db.execute("DELETE FROM platform.session WHERE expires_at < now()")
+            db.execute("INSERT INTO platform.session VALUES (%s, %s, %s, %s)", (token_hash(token), body.name, csrf, expires))
+            db.execute("INSERT INTO platform.audit (actor, action) VALUES (%s, 'signed_in')", (body.name,))
+        # Not `secure`: the demo is plain HTTP on this computer only.
+        response.set_cookie("session", token, max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict")
+        return {"name": body.name, "can_operate": row["can_operate"], "can_release": row["can_release"],
+                "csrf": csrf, "expires_at": expires}
+
+    @api.get(f"{v}/session")
+    def who_am_i(who: Who) -> dict:
+        return who
+
+    @api.delete(f"{v}/session", status_code=204)
+    def sign_out(who: Who, request: Request, response: Response) -> None:
+        with database() as db:
+            db.execute("DELETE FROM platform.session WHERE token_hash = %s", (token_hash(request.cookies["session"]),))
+        response.delete_cookie("session")
+
+    @api.get(f"{v}/devices")
+    def list_devices(who: Who, access: Literal["limited", "released", "blocked"] | None = None,
+                     after: Annotated[str, Query(max_length=64)] = "", limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(DEVICE + "WHERE d.serial > %s AND (%s::text IS NULL OR d.access::text = %s) "
+                              "ORDER BY d.serial LIMIT %s", (after, access, access, limit)).fetchall()
+
+    @api.get(f"{v}/devices/{{serial}}")
+    def get_device(who: Who, serial: Serial) -> dict:
+        with database() as db:
+            device = db.execute(DEVICE + "WHERE d.serial = %s", (serial,)).fetchone()
+            if device is None:
+                raise HTTPException(404, "No such device")
+            device["registration"] = db.execute(
+                "SELECT r.req, r.body, r.received_at, r.answer, r.answered_at FROM platform.registration r "
+                "JOIN platform.device d ON d.registration = r.id WHERE d.serial = %s", (serial,)).fetchone()
+        return device
+
+    @api.post(f"{v}/devices/{{serial}}/access", status_code=202)
+    def change_access(who: Who, serial: Serial, body: AccessChange) -> dict:
+        may(who, "operate" if body.action == "hold" else "release")
+        with database() as db:
+            return ask(db, body.action, serial, {"reason": body.reason}, who)
+
+    @api.get(f"{v}/requests/{{ident}}")
+    def request_(who: Who, ident: Ident) -> dict:
+        with database() as db:
+            return get_request(db, ident)
+
+    @api.get(f"{v}/devices/{{serial}}/commands")
+    def list_commands(who: Who, serial: Serial, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            the_device(db, serial)
+            return db.execute(f"SELECT {COMMAND} FROM platform.command WHERE serial = %s "
+                              "ORDER BY created_at DESC LIMIT %s", (serial, limit)).fetchall()
+
+    @api.post(f"{v}/devices/{{serial}}/commands", status_code=202)
+    def send_command(who: Who, serial: Serial, body: NewCommand) -> dict:
+        may(who, "operate")
+        command = {"do": body.do} | ({} if body.on is None else {"on": body.on})
+        with database() as db:
+            the_device(db, serial)
+            row = db.execute("INSERT INTO platform.command (serial, body, created_by, expires_at) VALUES "
+                             f"(%s, %s, %s, now() + make_interval(secs => %s)) RETURNING {COMMAND}",
+                             (serial, Jsonb(command), who["name"], body.expires_in_s)).fetchone()
+            db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, 'command', %s, %s)",
+                       (who["name"], serial, Jsonb({"id": str(row["id"]), **command})))
+            return row
+
+    @api.get(f"{v}/devices/{{serial}}/config")
+    def get_config(who: Who, serial: Serial) -> list[dict]:
+        with database() as db:
+            the_device(db, serial)
+            out = []
+            for r in db.execute("SELECT * FROM platform.config_domain WHERE serial = %s ORDER BY domain", (serial,)):
+                view = from_json(r["reported"]) if r["reported"] else None
+                out.append({"domain": r["domain"], "status": r["status"], "schema": view and view["schema"],
+                            "reported": view and [view["n"], view["e"]],
+                            "content": view and as_json(content(db, r["domain"], view["schema"], view["content"])),
+                            "desired": as_json(content(db, r["domain"], r["desired_schema"], r["desired_hash"]))})
+            return out
+
+    @api.put(f"{v}/devices/{{serial}}/config/{{domain}}", status_code=202)
+    def configure(who: Who, serial: Serial, domain: Domain, body: Configure) -> dict:
+        may(who, "operate")
+        with database() as db:
+            return ask(db, "configure", serial, {"domain": domain, "schema": body.schema_, "content": body.content}, who)
+
+    @api.post(f"{v}/devices/{{serial}}/config/{{domain}}/resolve", status_code=202)
+    def resolve(who: Who, serial: Serial, domain: Domain, body: Resolve) -> dict:
+        may(who, "operate")
+        args = {"domain": domain, "how": body.how, "reported": body.reported}
+        with database() as db:
+            return ask(db, "resolve", serial, args | ({"content": body.content} if body.how == "replace" else {}), who)
+
+    @api.get(f"{v}/devices/{{serial}}/telemetry")
+    def telemetry(who: Who, serial: Serial, name: Annotated[str, Query(max_length=32)],
+                  minutes: Annotated[int, Query(ge=1, le=10080)] = 60,
+                  points: Annotated[int, Query(ge=1, le=1000)] = 300) -> dict:
+        with database() as db:
+            the_device(db, serial)
+            since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)
+            names = [r["name"] for r in db.execute("SELECT DISTINCT name FROM telemetry.reading WHERE serial = %s "
+                                                   "AND received_at > %s ORDER BY name", (serial, since))]
+            # The newest reading of each of at most `points` equal spans.
+            rows = db.execute("SELECT DISTINCT ON (span) received_at, value, floor(extract(epoch FROM received_at) / %s) AS span "
+                              "FROM telemetry.reading WHERE serial = %s AND name = %s AND received_at > %s "
+                              "ORDER BY span DESC, received_at DESC LIMIT %s",
+                              (minutes * 60 / points, serial, name, since, points)).fetchall()
+        return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
+
+    @api.get(f"{v}/alarms")
+    def list_alarms(who: Who, all: bool = False, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(f"SELECT {ALARM} FROM platform.alarm WHERE %s OR closed_at IS NULL "
+                              "ORDER BY last_at DESC LIMIT %s", (all, limit)).fetchall()
+
+    @api.post(f"{v}/alarms/{{ident}}/close")
+    def close_alarm(who: Who, ident: Ident) -> dict:
+        may(who, "operate")
+        with database() as db:
+            db.execute("UPDATE platform.alarm SET closed_at = now(), closed_by = %s WHERE id = %s AND closed_at IS NULL",
+                       (who["name"], ident))
+            row = db.execute(f"SELECT {ALARM} FROM platform.alarm WHERE id = %s", (ident,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "No such alarm")
+            db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, 'alarm_closed', %s, %s)",
+                       (who["name"], row["serial"], Jsonb({"kind": row["kind"], "id": ident})))
+            return row
+
+    @api.get(f"{v}/audit")
+    def list_audit(who: Who, serial: Annotated[str | None, Query(max_length=64)] = None,
+                   before: Annotated[int | None, Query(ge=1, le=2**62)] = None, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute("SELECT id, at, actor, action, serial, detail FROM platform.audit "
+                              "WHERE (%s::text IS NULL OR serial = %s) AND (%s::bigint IS NULL OR id < %s) "
+                              "ORDER BY id DESC LIMIT %s", (serial, serial, before, before, limit)).fetchall()
+
+    @api.get(f"{v}/health")
+    def health() -> JSONResponse:
+        state = {"database": False, "worker": False, "broker": False}
+        try:
+            with database() as db:
+                state["database"] = True
+                w = db.execute("SELECT beat_at > now() - interval '10 seconds' AS lately, broker FROM platform.worker").fetchone()
+                state["worker"] = bool(w and w["lately"])
+                state["broker"] = bool(w and w["lately"] and w["broker"])
+        except psycopg.Error:
+            pass
+        ok = all(state.values())
+        return JSONResponse({"ok": ok, **state}, 200 if ok else 503)
+
+    @api.get("/")
+    def page() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    api.mount("/static", StaticFiles(directory=STATIC))
+    return api
+
+
+def content(db, domain: str, schema: int | None, hash_: bytes | None) -> bytes | None:
+    if hash_ is None:
+        return None
+    if hash_ == hashlib.sha256(b"\xa0").digest()[:16]:      # the empty map
+        return b"\xa0"
+    row = db.execute("SELECT bytes FROM platform.config_content WHERE (domain, schema, hash) = (%s, %s, %s)",
+                     (domain, schema, hash_)).fetchone()
+    return row and row["bytes"]

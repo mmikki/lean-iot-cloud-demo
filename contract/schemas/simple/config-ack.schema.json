@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/simple/config-ack.schema.json",
+  "title": "Configuration acknowledgement",
+  "description": "What the device sends on d2c/{serial}/config/{domain}/ack after handling a domain (CFG-1). The cloud sends the domain again until it has this.",
+  "type": "object",
+  "required": ["v", "version", "result"],
+  "properties": {
+    "v": { "$ref": "../common.schema.json#/definitions/formatVersion" },
+    "version": {
+      "description": "The version the device received, whether it applied it or not.",
+      "$ref": "../common.schema.json#/definitions/domainVersion"
+    },
+    "result": {
+      "description": "applied: in effect now. applied_next_connection: in effect from the next connection, such as a new keep-alive (CFG-3). refused: nothing of it was applied (CFG-2); `reason` says why, and \"unknown domain\" when no handler owns it.",
+      "enum": ["applied", "applied_next_connection", "refused"]
+    },
+    "reason": { "$ref": "../common.schema.json#/definitions/reason" }
+  },
+  "if": { "properties": { "result": { "const": "refused" } } },
+  "then": { "required": ["reason"] },
+  "additionalProperties": false,
+  "examples": [
+    { "v": 1, "version": "7", "result": "applied" },
+    { "v": 1, "version": "3", "result": "applied_next_connection" },
+    { "v": 1, "version": "2", "result": "refused", "reason": "unknown domain" }
+  ]
+}

@@ -205,6 +205,13 @@ CREATE TABLE platform.audit (               -- added to, never changed: see the 
     detail jsonb NOT NULL DEFAULT '{}'
 );
 
+CREATE TABLE platform.presence (            -- connections and takeovers, for the alarms; kept a day
+    serial platform.serial NOT NULL,
+    event  text NOT NULL CHECK (event IN ('connected', 'taken_over')),
+    at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX presence_recent ON platform.presence (serial, event, at);
+
 CREATE TABLE platform.worker (              -- one row: the worker's sign of life
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
     beat_at timestamptz NOT NULL,
@@ -267,7 +274,8 @@ GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_
     platform.config_domain, platform.config_life, platform.alarm, platform.worker TO demo_worker;
 GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
 GRANT DELETE ON platform.config_domain TO demo_worker;
-GRANT INSERT ON platform.config_edit, platform.audit TO demo_worker;
+GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_worker;
+GRANT DELETE ON platform.registration, platform.presence, platform.command, platform.alarm TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
 GRANT INSERT, DELETE ON telemetry.reading TO demo_worker;

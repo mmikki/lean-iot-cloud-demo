@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/fwd-rules.schema.json",
+  "title": "Configuration domain: fwd",
+  "description": "The `settings` of the `fwd` domain, owned by the forwarding module (FWD-25), and the `fwd` member of its local file (FWD-33): the rules. A rule's `from` is a filter, and its `to` a template, both below the direction's namespaces (FWD-7), which only the integrator sets. The device also checks what a schema can't, and refuses the whole rule set if any check fails (FWD-28): names unique (FWD-30); a placeholder's level present in every topic the filter matches, and `{#}` only with a filter that ends in `#` (FWD-8); no two filters of a direction that can match one topic (FWD-9); the namespace with the template's fixed part within the cloud profile's limits (FWD-8); at most the integrator's `max_rules` (FWD-26). An empty list turns forwarding off and keeps the local session (architecture, section 11.6). A change of rules changes no subscription (FWD-29).",
+  "type": "object",
+  "required": ["rules"],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "required": ["name", "dir", "from", "to"],
+      "properties": {
+        "name": {
+          "description": "The rule's name: its counters follow it across rule sets (FWD-30).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        "dir": {
+          "description": "up: local to cloud; down: cloud to local (FWD-2).",
+          "enum": ["up", "down"]
+        },
+        "from": {
+          "description": "A topic filter below the source namespace: levels separated by '/', each a non-empty literal without '+' or '#', or '+'; '#' only as the last level (FWD-5). No braces, backslashes or control characters: the device doesn't decode JSON escapes.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^(([^/+#{}\\\\\\u0000-\\u001f]+|\\+)/)*([^/+#{}\\\\\\u0000-\\u001f]+|\\+|#)$"
+        },
+        "to": {
+          "description": "A template below the target namespace (FWD-6): literal text without '+' or '#', and the placeholders {n}, the source's n-th level below its namespace from 1, and {#}, the levels the filter's '#' matched, possibly none. No empty levels, backslashes or control characters.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^([^/+#{}\\\\\\u0000-\\u001f]|\\{([1-9][0-9]?|#)\\})+(/([^/+#{}\\\\\\u0000-\\u001f]|\\{([1-9][0-9]?|#)\\})+)*$"
+        },
+        "retain": {
+          "description": "Forward the retain flag (FWD-12). Without it, a message is forwarded without retain.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "examples": [
+    {
+      "rules": [
+        { "name": "telemetry", "dir": "up", "from": "sensors/+/data", "to": "telemetry/{2}" },
+        { "name": "stats", "dir": "up", "from": "stats/#", "to": "stats/{#}", "retain": true },
+        { "name": "commands", "dir": "down", "from": "cmd/#", "to": "actuators/{#}" }
+      ]
+    },
+    { "rules": [] }
+  ]
+}

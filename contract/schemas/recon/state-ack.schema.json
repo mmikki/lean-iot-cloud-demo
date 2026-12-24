@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/state-ack.schema.json",
+  "title": "State report acknowledgement",
+  "description": "On c2d/{serial}/cfg/state/ack, once the cloud has stored the report (RCN-7). A report already stored, or older than one, is acknowledged too.",
+  "type": "object",
+  "required": [
+    "v",
+    "seq",
+    "life"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "seq": {
+      "$ref": "common.schema.json#/definitions/reportNumber"
+    },
+    "life": {
+      "$ref": "common.schema.json#/definitions/life"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "seq": 65537,
+      "life": 2731499201
+    }
+  ]
+}

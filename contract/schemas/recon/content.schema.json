@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/content.schema.json",
+  "title": "Content",
+  "description": "On d2c/{serial}/cfg/content: the content a fetch asked for (RCN-10).",
+  "type": "object",
+  "required": [
+    "v",
+    "domain",
+    "schema",
+    "content"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/definitions/formatVersion"
+    },
+    "domain": {
+      "$ref": "common.schema.json#/definitions/domainName"
+    },
+    "schema": {
+      "$ref": "common.schema.json#/definitions/schemaVersion"
+    },
+    "content": {
+      "$ref": "common.schema.json#/definitions/content"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "domain": "debug",
+      "schema": 1,
+      "content": "a1656c6576656ca16764656661756c7464696e666f"
+    }
+  ]
+}

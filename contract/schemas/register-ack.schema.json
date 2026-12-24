@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/register-ack.schema.json",
+  "title": "Registration acknowledgement",
+  "description": "What the cloud's handler sends on c2d/{serial}/register/ack, only after it has stored the registration (REG-5, REG-6, REG-13): the cloud's current word on the connection's registration. The device asks again until the answer is `stored`, and the cloud answers its current word each time; a later word replaces an earlier one (REG-7, REG-14).",
+  "type": "object",
+  "required": ["v", "req", "result"],
+  "properties": {
+    "v": { "$ref": "common.schema.json#/definitions/formatVersion" },
+    "req": { "$ref": "common.schema.json#/definitions/requestId" },
+    "result": {
+      "description": "stored: the device is registered, and its gate open, until a later word or the connection's end. hold: the device is held: connected and configurable, its gate shut, until the cloud releases it with `stored` (REG-13). refused: the cloud won't serve it; the device stays connected with its gate shut, and asks again (REG-6). Only the broker or TLS sends a device away (CONN-9, CONN-10).",
+      "enum": ["stored", "hold", "refused"]
+    },
+    "reason": { "$ref": "common.schema.json#/definitions/reason" },
+    "time": {
+      "description": "The cloud's time in UTC, always in this one form, so the device's parser stays small. A help before SNTP (Q-8), never used to check the same server's certificate dates.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
+  "if": { "properties": { "result": { "const": "refused" } } },
+  "then": { "required": ["reason"] },
+  "additionalProperties": false,
+  "examples": [
+    { "v": 1, "req": "9c1f2a07", "result": "stored", "time": "2026-12-08T10:00:00Z" },
+    { "v": 1, "req": "9c1f2a07", "result": "hold", "reason": "configuration differs" },
+    { "v": 1, "req": "9c1f2a07", "result": "refused", "reason": "serial does not match the certificate" }
+  ]
+}

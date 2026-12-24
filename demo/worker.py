@@ -12,6 +12,7 @@ import os
 import queue
 import signal
 import ssl
+import threading
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ import paho.mqtt.client as mqtt
 import psycopg
 
 from .broker import BrokerError, Emqx
-from .handlers import Handlers, Send
+from .handlers import Handlers, Send, database_away
 from .requests import Requests
 from .telemetry import PostgresSink
 
@@ -31,9 +32,15 @@ REFUSED = "demo/refused"         # the rule in broker/emqx.conf sends these
 
 
 class Worker:
-    def __init__(self) -> None:
-        self.stopping = False
-        self.broker_up = False
+    """One connection to the database, and one to the broker, for as long as
+    both hold. When the database goes away, run() raises, and main() starts
+    anew. The broker keeps our session meanwhile, with every message we
+    haven't acknowledged."""
+
+    def __init__(self, stopping: threading.Event) -> None:
+        self.stopping = stopping
+        self.connected = False
+        self.broker_up = False      # connected, and our subscriptions accepted
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "worker", protocol=mqtt.MQTTv5, manual_ack=True)
@@ -41,18 +48,26 @@ class Worker:
         tls.load_cert_chain(SECRETS / "worker.pem", SECRETS / "worker.key")
         c.tls_set_context(tls)
         c.on_connect, c.on_disconnect, c.on_message = self._connected, self._disconnected, self._message
+        c.on_subscribe = self._subscribed
         c.reconnect_delay_set(1, 10)
 
-    def _connected(self, client, _userdata, _flags, reason, _properties) -> None:
+    def _connected(self, _client, _userdata, _flags, reason, _properties) -> None:
         if reason.is_failure:
             log.warning("the broker refuses us: %s", reason)
             return
-        client.subscribe([("d2c/#", 1), (PRESENCE, 1), (REFUSED, 0)])
-        self.broker_up = True
-        log.info("connected to the broker")
+        self.connected = True       # the main loop subscribes, until it is accepted
+
+    def _subscribed(self, _client, _userdata, _mid, reasons, _properties) -> None:
+        """The broker refuses everything while it can't read its rules from
+        the database, which may be longer than the database is away."""
+        if any(r.is_failure for r in reasons):
+            log.warning("the broker refuses our subscriptions: %s", ", ".join(map(str, reasons)))
+        elif not self.broker_up:
+            self.broker_up = True
+            log.info("connected to the broker")
 
     def _disconnected(self, _client, _userdata, _flags, reason, _properties) -> None:
-        self.broker_up = False
+        self.connected = self.broker_up = False
         log.warning("disconnected from the broker: %s", reason)
 
     def _message(self, _client, _userdata, message) -> None:
@@ -91,41 +106,48 @@ class Worker:
             p.SessionExpiryInterval = 3600      # what comes while we restart waits at the broker
             self.mqtt.connect_async(os.environ.get("BROKER_HOST", "emqx"), 8884, clean_start=False, properties=p)
             self.mqtt.loop_start()
-            due = dict.fromkeys(("requests", "beat", "resend", "tidy", "bans", "silent"), 0.0)
+            try:
+                self.work(db, handlers, requests)
+            finally:
+                self.mqtt.disconnect()
+                self.mqtt.loop_stop()
 
-            def every(what: str, seconds: float) -> bool:
-                if time.monotonic() < due[what]:
-                    return False
-                due[what] = time.monotonic() + seconds
-                return True
+    def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests) -> None:
+        due = dict.fromkeys(("subscribe", "requests", "beat", "resend", "tidy", "bans", "silent"), 0.0)
 
-            while not self.stopping:
+        def every(what: str, seconds: float) -> bool:
+            if time.monotonic() < due[what]:
+                return False
+            due[what] = time.monotonic() + seconds
+            return True
+
+        while not self.stopping.is_set():
+            try:
+                self.handle(handlers, self.inbox.get(timeout=0.1))
+            except queue.Empty:
+                pass
+            if self.connected and not self.broker_up and every("subscribe", 2):
+                self.mqtt.subscribe([("d2c/#", 1), (PRESENCE, 1), (REFUSED, 0)])
+            if every("requests", 0.2) and self.broker_up:
+                while (sends := requests.next()) is not None:
+                    self.send(sends)
+                self.send(handlers.commands())
+            if every("beat", 2):
+                db.execute("INSERT INTO platform.worker (beat_at, broker) VALUES (now(), %s) ON CONFLICT (one) "
+                           "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
+            if self.broker_up and every("resend", 10):
+                self.send(handlers.resend_config())
+            if self.broker_up and every("bans", BAN_SYNC_S):
                 try:
-                    self.handle(handlers, self.inbox.get(timeout=0.1))
-                except queue.Empty:
-                    pass
-                if every("requests", 0.2) and self.broker_up:
-                    while (sends := requests.next()) is not None:
-                        self.send(sends)
-                    self.send(handlers.commands())
-                if every("beat", 2):
-                    db.execute("INSERT INTO platform.worker (beat_at, broker) VALUES (now(), %s) ON CONFLICT (one) "
-                               "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
-                if self.broker_up and every("resend", 10):
-                    self.send(handlers.resend_config())
-                if self.broker_up and every("bans", BAN_SYNC_S):
-                    try:
-                        requests.agree_on_who_is_shut_out()
-                        self.see_who_is_here(db)
-                    except BrokerError as e:
-                        log.warning("%s", e)
-                        due["bans"] = time.monotonic() + 5
-                if every("silent", 15):
-                    handlers.silent()
-                if every("tidy", 600):
-                    tidy(db)
-            self.mqtt.disconnect()
-            self.mqtt.loop_stop()
+                    requests.agree_on_who_is_shut_out()
+                    self.see_who_is_here(db)
+                except BrokerError as e:
+                    log.warning("%s", e)
+                    due["bans"] = time.monotonic() + 5
+            if every("silent", 15):
+                handlers.silent()
+            if every("tidy", 600):
+                tidy(db)
 
     def see_who_is_here(self, db: psycopg.Connection) -> None:
         here = self.api.connected()
@@ -150,13 +172,19 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     log.warning("FOR DEMONSTRATION ONLY: not for production (docs/production.md)")
-    worker = Worker()
-
-    def stop(*_) -> None:
-        worker.stopping = True
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    worker.run()
+    stopping = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+    signal.signal(signal.SIGINT, lambda *_: stopping.set())
+    # Not left to the container's restart: Podman starts nothing whose
+    # dependency, here the database, is stopped.
+    while not stopping.is_set():
+        try:
+            Worker(stopping).run()
+        except psycopg.Error as e:
+            if not database_away(e):
+                raise
+            log.warning("the database is away: %s", str(e).strip())
+            stopping.wait(2)
 
 
 if __name__ == "__main__":

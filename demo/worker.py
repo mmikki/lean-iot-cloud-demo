@@ -20,6 +20,7 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 import psycopg
 
+from .address import connect_to_database
 from .broker import BrokerError, Emqx
 from .handlers import Handlers, Send, database_away
 from .requests import Requests
@@ -103,8 +104,7 @@ class Worker:
         self.mqtt.ack(message.mid, message.qos)
 
     def run(self) -> None:
-        with psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_worker",
-                             password=secret("db-password"), autocommit=True) as db:
+        with connect_to_database("demo_worker", secret("db-password"), autocommit=True) as db:
             handlers = Handlers(db, PostgresSink(db))
             requests = Requests(db, handlers, self.api)
             # Whoever was connected when we stopped may have left since.

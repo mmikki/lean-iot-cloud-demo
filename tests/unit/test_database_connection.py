@@ -5,7 +5,7 @@ import logging
 
 import psycopg
 import pytest
-from demo import web
+from demo import address, web
 from fastapi.testclient import TestClient
 
 
@@ -23,6 +23,7 @@ def connects(monkeypatch, tmp_path):
             raise answer
         return answer
     monkeypatch.setattr(web.psycopg, "connect", connect)
+    monkeypatch.setattr(address.DATABASE, "now", lambda: "192.0.2.7")
     return calls, answers
 
 

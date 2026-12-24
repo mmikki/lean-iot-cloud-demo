@@ -4,46 +4,15 @@ file. The access rules aren't: EMQX reads them from the database."""
 
 from __future__ import annotations
 
-import socket
-import threading
-
 import httpx
 
+from .address import Address, Unknown
+
 OURS = "demo-worker"
-LOOKUP_S = 1.0      # how long a call waits for the broker's address
 
 
 class BrokerError(Exception):
     pass
-
-
-class Address:
-    """A name's address, never waited for longer than LOOKUP_S: a lookup
-    nobody answers takes 20 seconds, and httpx's timeout doesn't cover it.
-    The last known address counts until there is a newer one."""
-
-    def __init__(self, host: str):
-        self.host = host
-        self.known: str | None = None
-        self.asking: threading.Thread | None = None
-        self.lock = threading.Lock()
-
-    def _ask(self) -> None:
-        try:
-            self.known = socket.getaddrinfo(self.host, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
-        except OSError:
-            pass                    # the last known one stays
-
-    def now(self) -> str:
-        with self.lock:             # one lookup at a time, however many wait for it
-            if self.asking is None or not self.asking.is_alive():
-                self.asking = threading.Thread(target=self._ask, name="lookup", daemon=True)
-                self.asking.start()
-            asking = self.asking
-        asking.join(LOOKUP_S)
-        if self.known is None:
-            raise BrokerError("the broker's address isn't known: nothing answers for its name")
-        return self.known
 
 
 class Emqx:
@@ -56,8 +25,14 @@ class Emqx:
 
     def _ask(self, method: str, path: str, ok: tuple[int, ...], **kw) -> httpx.Response:
         try:
-            r = self.http.request(method, self.url.copy_with(host=self.address.now()).join(path.lstrip("/")), **kw)
+            address = self.address.now()
+            url = self.url.copy_with(host=address).join(path.lstrip("/"))
+            r = self.http.request(method, url, **kw)
+        except Unknown as e:
+            raise BrokerError(f"the broker's API can't be asked: {e}") from None
         except httpx.HTTPError as e:
+            if isinstance(e, httpx.ConnectError | httpx.ConnectTimeout):
+                self.address.forget(address)
             raise BrokerError(f"the broker's API didn't answer: {type(e).__name__}") from None
         if r.status_code not in ok:
             raise BrokerError(f"the broker's API answered {r.status_code}")

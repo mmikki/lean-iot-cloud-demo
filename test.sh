@@ -68,13 +68,15 @@ start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null; addresses
 start database_restarted py tests/system/restart.py -m after; finish
 
-# No name lookup of the worker is answered: it asks the tests' container,
-# where something takes the questions and says nothing.
-resolv=$(podman inspect -f '{{.ResolvConfPath}}' ${p}_worker_1); cp "$resolv" $out/resolv.conf
+# No name lookup of the worker or the web part is answered: they ask the
+# tests' container, where something takes the questions and says nothing.
 silent=$(podman inspect -f "{{(index .NetworkSettings.Networks \"${p}_inside\").IPAddress}}" ${p}_tests)
-printf 'search dns.podman\nnameserver %s\n' "$silent" > "$resolv"
+for part in worker web; do
+    resolv=$(podman inspect -f '{{.ResolvConfPath}}' ${p}_${part}_1); cp "$resolv" $out/$part-resolv.conf
+    printf 'search dns.podman\nnameserver %s\n' "$silent" > "$resolv"
+done
 start no_name_lookups py tests/system/no_name_lookups.py; finish
-cat $out/resolv.conf > "$resolv"
+for part in worker web; do cat $out/$part-resolv.conf > "$(podman inspect -f '{{.ResolvConfPath}}' ${p}_${part}_1)"; done
 start sign_in py tests/system/late_sign_in.py; finish
 
 for part in web db worker emqx; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done

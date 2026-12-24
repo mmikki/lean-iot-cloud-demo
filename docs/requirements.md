@@ -1,0 +1,124 @@
+# Requirements
+
+Status: draft of 2026-12-24, for the owner's review. The scope in section 2
+is agreed; the numbered requirements are proposals.
+
+## 1. Purpose
+
+An integrator who considers lean-c-iot-client can read its
+[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/main/docs/cloud-guide.md),
+but has nothing to run. This project gives them a cloud that does what the
+guide says, small enough to read, working with the real client.
+
+It succeeds when an integrator can:
+
+1. start everything with one command, and see a device register, be
+   released, send telemetry and answer a command;
+2. find the code behind each duty in the cloud guide, and the test that
+   shows it works;
+3. see which parts to replace for their own product, and what to decide
+   about licences, scale and cost before they do.
+
+**It must not be mistaken for a product.** The third point matters as much
+as the first two.
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| EMQX, one node | A broker cluster, high availability |
+| PostgreSQL, for the platform's data and the demo's telemetry | A real analytics platform (production.md says where one connects) |
+| A back end in Python, with simple web pages | A separate front-end application |
+| Simulated devices: the client's Linux reference application | Real hardware; the firmware in QEMU comes later |
+| Two operator roles, made at the first start | User management, single sign-on, several customers |
+| One computer, with containers | Kubernetes, cloud deployment |
+
+## 3. Steps
+
+Each step ends with something that can be shown.
+
+| Step | What can be shown |
+|---|---|
+| **1. One thin path** | A device registers and is held. An operator releases it. Its telemetry appears, and a command gets its reply |
+| **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
+| **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
+| **4. Later, each when wanted** | Software updates, the firmware in QEMU, an example of telemetry leaving for an analytics platform, AWS IoT Core |
+
+In step 1 the reference application's telemetry is off until its
+configuration turns it on. So step 1 sends one fixed configuration, and
+step 2 makes configuration a feature.
+
+## 4. Requirements
+
+M: must. S: should.
+
+### Clearly a demo
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| DEMO-1 | M | 1 | The README opens with the warning, before anything else. |
+| DEMO-2 | M | 1 | Every web page shows a banner that this is a demo and not for production, with a link to production.md. |
+| DEMO-3 | M | 1 | The start command prints the same warning, with the licence notes for EMQX. |
+| DEMO-4 | M | 1 | production.md covers licences, scale, cost and what is missing. A release isn't made until it matches what the release contains. |
+| DEMO-5 | M | 1 | Everything listens on this computer only, unless changed on purpose. |
+| DEMO-6 | S | 2 | A calculator turns a fleet's size and message rates into messages, connections and storage a month. It gives volumes, not prices: prices change, and depend on the contract. |
+| DEMO-7 | S | 2 | The demo's own limits are measured and published: messages a second and bytes stored for each message, with the computer they were measured on. |
+
+### Identity and access
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| ACC-1 | M | 1 | A demo factory makes a manufacturer's CA and a certificate and key for each device, new for each installation. Nothing secret is in the repository. |
+| ACC-2 | M | 1 | The broker takes a device's identity from its certificate only, and ties the client ID to it. |
+| ACC-3 | M | 1 | Every device is limited until released, enforced by the broker. |
+| ACC-4 | M | 1 | What no rule allows is denied, also when the database doesn't answer. |
+| ACC-5 | M | 1 | The back end connects on its own listener, with a certificate from another CA. No device certificate, whatever its name, can give the back end's rights. |
+| ACC-6 | M | 1 | Releasing takes another role than changing a configuration or sending a command. |
+| ACC-7 | M | 3 | Holding a device narrows its access and ends its session. Shutting out refuses its next connection. Both can be undone. |
+| ACC-8 | M | 3 | No operation revokes a certificate or does anything else that can't be undone. |
+
+### Registration, commands and telemetry
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| REG-1 | M | 1 | A registration is stored before it is answered. A resent one stores nothing new. |
+| REG-2 | M | 1 | A registration whose serial number doesn't match its topic is refused, and raises an alarm. |
+| CMD-1 | M | 1 | A command goes only to a device whose current registration is answered `stored`, and has an ID and an expiry. |
+| CMD-2 | M | 1 | An unanswered command is sent again with the same ID until it is answered or expires. The operator sees which. |
+| TEL-1 | M | 1 | Telemetry from a released device is stored and shown on a small chart. |
+| TEL-2 | M | 1 | Telemetry has its own tables and its own code interface, so an integrator can send it elsewhere without touching the platform's part. |
+| TEL-3 | M | 1 | Telemetry is deleted after a set time, 7 days by default. |
+
+### Configuration
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| CFG-1 | M | 2 | Implements the reconciled model as the cloud guide's section 4 says, and keeps its state in the database across a restart. |
+| CFG-2 | M | 2 | Passes the scenarios of the client's proof of concept, so the two can't drift apart. |
+| CFG-3 | M | 2 | Shows drift, conflicts and rejected changes, and lets an operator resolve them. A rejected change is never sent again by itself. |
+
+### Operation
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| OPS-1 | M | 1 | One command starts everything, and one removes it all. |
+| OPS-2 | M | 1 | Each operator action is recorded: who, what, when and the result. |
+| OPS-3 | M | 1 | What a device sends is untrusted input: checked against its schema, limited in size, and escaped on every page. |
+| OPS-4 | M | 3 | Alarms for unknown devices, clones, refused publishes and devices that keep reconnecting. |
+
+### Evidence
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| EVD-1 | M | 1 | The tests run the real client, from a pinned release, against the real broker and database. |
+| EVD-2 | M | 1 | A table links each duty in the cloud guide's section 1 to its code and its test, or says that the demo doesn't do it. |
+| EVD-3 | M | 1 | Attacks have tests: a device that publishes as another, skips its release, or calls itself the back end. |
+
+## 5. Open questions
+
+| # | Question | Proposal |
+|---|---|---|
+| Q-1 | The repository's name? | `lean-iot-cloud-demo`. "Demo" in the name is itself a warning |
+| Q-2 | Which client release does it start from? | 0.5.0, once it is out |
+| Q-3 | How is it started? | A Compose file, as most integrators know it, tested with Podman. It needs `podman-compose` or Docker Compose, which the owner's computer doesn't have yet |
+| Q-4 | Which licence? | Apache 2.0, as the client has. It covers this code only, not EMQX |

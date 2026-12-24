@@ -1,0 +1,268 @@
+-- The demo's data model (docs/data-model.md). FOR DEMONSTRATION ONLY.
+-- Three schemas: platform (the devices and what is decided about them),
+-- telemetry (readings; nothing here refers to platform, so it can move out),
+-- and broker (the one function EMQX may call).
+
+CREATE SCHEMA platform;
+CREATE SCHEMA telemetry;
+CREATE SCHEMA broker;
+
+-- A serial number is a level of an MQTT topic: this is what keeps '+', '#'
+-- and '/' out of every rule and topic made from one.
+CREATE DOMAIN platform.serial AS text
+    CHECK (VALUE ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$');
+
+-- --- Operators ---------------------------------------------------------------
+
+CREATE TABLE platform.operator (
+    name          text PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_-]{0,31}$'),
+    password_hash text NOT NULL,
+    -- operate: commands, configuration, hold. release: release, shut out, let in again.
+    can_operate   boolean NOT NULL DEFAULT false,
+    can_release   boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE platform.session (
+    token_hash bytea PRIMARY KEY,           -- SHA-256: the token itself is only in the browser
+    operator   text NOT NULL REFERENCES platform.operator ON DELETE CASCADE,
+    csrf       text NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+
+-- --- Devices -------------------------------------------------------------------
+
+CREATE TYPE platform.access AS ENUM ('limited', 'released', 'blocked');
+
+CREATE TABLE platform.device (
+    serial        platform.serial PRIMARY KEY,
+    expected      boolean NOT NULL,         -- the factory told us of it; false: it just appeared
+    access        platform.access NOT NULL DEFAULT 'limited',
+    access_reason text NOT NULL DEFAULT 'new',
+    access_at     timestamptz NOT NULL DEFAULT now(),
+    online        boolean NOT NULL DEFAULT false,
+    seen_at       timestamptz,
+    -- The newest registration's: what the device is, and its build's limits.
+    registration  bigint,
+    config_life   bigint                    -- the storage's life its reports are numbered in
+);
+
+CREATE TABLE platform.registration (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    serial      platform.serial NOT NULL REFERENCES platform.device,
+    req         text NOT NULL,
+    body        jsonb NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    answer      text NOT NULL CHECK (answer IN ('stored', 'hold', 'refused')),
+    answered_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (serial, req)                    -- a resent registration stores nothing new
+);
+ALTER TABLE platform.device ADD FOREIGN KEY (registration) REFERENCES platform.registration;
+
+-- --- What operators ask for ------------------------------------------------------
+-- The web part only writes rows here; the worker does the work.
+
+CREATE TYPE platform.request_kind AS ENUM ('release', 'hold', 'block', 'unblock', 'configure', 'resolve');
+
+CREATE TABLE platform.request (
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind         platform.request_kind NOT NULL,
+    serial       platform.serial NOT NULL REFERENCES platform.device,
+    args         jsonb NOT NULL DEFAULT '{}',
+    requested_by text NOT NULL REFERENCES platform.operator,
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    state        text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'done', 'failed')),
+    result       text,
+    finished_at  timestamptz
+);
+CREATE INDEX request_waiting ON platform.request (id) WHERE state = 'waiting';
+
+CREATE TABLE platform.command (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    serial       platform.serial NOT NULL REFERENCES platform.device,
+    body         jsonb NOT NULL,            -- without its id, which is this row's
+    created_by   text NOT NULL REFERENCES platform.operator,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    state        text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sent', 'answered', 'expired')),
+    attempts     integer NOT NULL DEFAULT 0,
+    next_try_at  timestamptz NOT NULL DEFAULT now(),
+    answer       jsonb,
+    answered_at  timestamptz,
+    CHECK (expires_at > created_at),
+    CHECK ((state = 'answered') = (answer IS NOT NULL))
+);
+CREATE INDEX command_open ON platform.command (next_try_at) WHERE state IN ('waiting', 'sent');
+
+-- Who may ask for what is checked here too, not only in the web part's code.
+CREATE FUNCTION platform.check_authority() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    who platform.operator;
+    needs_release boolean := false;
+BEGIN
+    IF TG_TABLE_NAME = 'request' THEN
+        SELECT * INTO who FROM platform.operator WHERE name = NEW.requested_by;
+        needs_release := NEW.kind IN ('release', 'block', 'unblock');
+    ELSE
+        SELECT * INTO who FROM platform.operator WHERE name = NEW.created_by;
+    END IF;
+    IF NOT (CASE WHEN needs_release THEN who.can_release ELSE who.can_operate END) THEN
+        RAISE EXCEPTION 'operator % may not do this', who.name USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER authority BEFORE INSERT ON platform.request
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+CREATE TRIGGER authority BEFORE INSERT ON platform.command
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+
+-- --- Configuration, the reconciled model ------------------------------------------
+-- What the client's proof of concept keeps in memory (its class Record).
+
+CREATE TABLE platform.config_content (
+    domain text NOT NULL,
+    schema integer NOT NULL,
+    hash   bytea NOT NULL CHECK (length(hash) = 16),
+    bytes  bytea NOT NULL,                  -- deterministic CBOR
+    PRIMARY KEY (domain, schema, hash)
+);
+
+CREATE TABLE platform.config_domain (
+    serial         platform.serial NOT NULL REFERENCES platform.device,
+    domain         text NOT NULL,
+    status         text CHECK (status IN ('ok', 'drifted', 'conflict', 'unknown_base', 'rejected',
+                                          'fetching', 'pending', 'over_limit')),
+    -- The device's last report of it.
+    seq            bigint,
+    reported       jsonb,                   -- the report's entry; its hashes in hex
+    -- What we want it to have. NULL: nothing, or taken back until someone decides.
+    desired_schema integer,
+    desired_hash   bytea,
+    -- The change on its way, sent again as it was.
+    last_n         bigint NOT NULL DEFAULT 0,
+    pending_n      bigint,
+    pending_expect bigint[2],
+    pending_msg    bytea,
+    contradicted_n bigint,
+    taken_back_n   bigint,
+    PRIMARY KEY (serial, domain),
+    CHECK ((desired_schema IS NULL) = (desired_hash IS NULL)),
+    CHECK ((pending_n IS NULL) = (pending_msg IS NULL)),
+    FOREIGN KEY (domain, desired_schema, desired_hash) REFERENCES platform.config_content
+);
+
+-- The content each change number stood for; n = 0 is the factory's, kept always.
+CREATE TABLE platform.config_base (
+    serial platform.serial NOT NULL,
+    domain text NOT NULL,
+    n      bigint NOT NULL,
+    schema integer NOT NULL,
+    hash   bytea NOT NULL,
+    PRIMARY KEY (serial, domain, n),
+    FOREIGN KEY (serial, domain) REFERENCES platform.config_domain
+);
+
+CREATE TABLE platform.config_life (         -- every life seen: a late message of an old one is dropped
+    serial platform.serial NOT NULL REFERENCES platform.device,
+    life   bigint NOT NULL,
+    lost   integer NOT NULL DEFAULT 0,      -- local edits' events the device couldn't send
+    PRIMARY KEY (serial, life)
+);
+
+CREATE TABLE platform.config_edit (         -- the device's own audit of local edits
+    serial platform.serial NOT NULL,
+    life   bigint NOT NULL,
+    seq    bigint NOT NULL,
+    event  jsonb NOT NULL,
+    PRIMARY KEY (serial, life, seq),
+    FOREIGN KEY (serial, life) REFERENCES platform.config_life
+);
+
+-- --- What people must see -----------------------------------------------------------
+
+CREATE TABLE platform.alarm (
+    id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    serial    text NOT NULL,                -- as claimed: it may be no device of ours
+    kind      text NOT NULL,
+    detail    text NOT NULL,
+    count     integer NOT NULL DEFAULT 1,
+    opened_at timestamptz NOT NULL DEFAULT now(),
+    last_at   timestamptz NOT NULL DEFAULT now(),
+    closed_at timestamptz,
+    closed_by text REFERENCES platform.operator
+);
+CREATE UNIQUE INDEX alarm_open ON platform.alarm (serial, kind) WHERE closed_at IS NULL;
+
+CREATE TABLE platform.audit (               -- added to, never changed: see the grants
+    id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    at     timestamptz NOT NULL DEFAULT now(),
+    actor  text NOT NULL,                   -- an operator, or 'worker'
+    action text NOT NULL,
+    serial text,
+    detail jsonb NOT NULL DEFAULT '{}'
+);
+
+-- --- Telemetry ---------------------------------------------------------------------
+
+CREATE TABLE telemetry.reading (
+    serial      text NOT NULL,
+    received_at timestamptz NOT NULL,       -- ours: the device's messages carry no time
+    name        text NOT NULL,
+    value       double precision            -- NULL: the device tried, and the reading failed
+);
+CREATE INDEX reading_by_device ON telemetry.reading (serial, name, received_at DESC);
+CREATE INDEX reading_by_age ON telemetry.reading USING brin (received_at);
+
+-- --- The broker's rules --------------------------------------------------------------
+-- EMQX asks this at each publish and subscription (broker/emqx.conf). What it
+-- doesn't answer is denied. `zone` is the listener's, which the client can't
+-- choose: a device named 'worker' is still in the zone 'devices'.
+
+CREATE FUNCTION broker.rules(zone text, name text)
+RETURNS TABLE (permission text, action text, topic text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT 'allow', r.action, r.topic
+    FROM (SELECT coalesce((SELECT d.access::text FROM platform.device d WHERE d.serial::text = $2), 'limited')) AS a(access)
+    CROSS JOIN LATERAL (VALUES
+        ('limited',  'publish',   'd2c/' || $2 || '/register'),
+        ('limited',  'publish',   'd2c/' || $2 || '/cfg/#'),
+        ('limited',  'publish',   'd2c/' || $2 || '/fw/get'),
+        ('limited',  'subscribe', 'c2d/' || $2 || '/#'),
+        ('released', 'publish',   'd2c/' || $2 || '/#'),
+        ('released', 'subscribe', 'c2d/' || $2 || '/#')
+    ) AS r(access, action, topic)
+    WHERE $1 = 'devices' AND r.access = a.access AND $2 ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'
+    UNION ALL
+    SELECT 'allow', b.action, b.topic
+    FROM (VALUES ('subscribe', 'd2c/#'), ('subscribe', '$events/#'), ('publish', 'c2d/#')) AS b(action, topic)
+    WHERE $1 = 'backend' AND $2 = 'worker'
+$$;
+
+-- --- Who may do what -------------------------------------------------------------------
+-- The passwords are set at the first start.
+
+CREATE ROLE demo_worker LOGIN;
+CREATE ROLE demo_web LOGIN;
+CREATE ROLE demo_emqx LOGIN;
+
+REVOKE ALL ON FUNCTION broker.rules FROM PUBLIC;
+GRANT USAGE ON SCHEMA broker TO demo_emqx;
+GRANT EXECUTE ON FUNCTION broker.rules TO demo_emqx;
+
+GRANT USAGE ON SCHEMA platform, telemetry TO demo_worker, demo_web;
+GRANT SELECT ON ALL TABLES IN SCHEMA platform, telemetry TO demo_worker, demo_web;
+REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
+GRANT SELECT (name, can_operate, can_release) ON platform.operator TO demo_worker;
+
+GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_content,
+    platform.config_domain, platform.config_life, platform.alarm TO demo_worker;
+GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
+GRANT INSERT ON platform.config_edit, platform.audit TO demo_worker;
+GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
+GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
+GRANT INSERT, DELETE ON telemetry.reading TO demo_worker;
+
+GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
+GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;
+GRANT INSERT, DELETE ON platform.session TO demo_web;
+GRANT INSERT ON platform.audit TO demo_web;
+GRANT UPDATE (closed_at, closed_by) ON platform.alarm TO demo_web;

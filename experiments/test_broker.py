@@ -1,0 +1,112 @@
+"""docs/architecture.md, section 7: experiments 1 to 3, on the real EMQX and
+PostgreSQL."""
+import os
+import ssl
+
+import httpx
+import psycopg
+import pytest
+
+from client import Client
+
+ADMIN = os.environ["ADMIN_DSN"]
+API = httpx.Client(base_url="http://emqx:18083/api/v5", auth=("worker", os.environ["EMQX_API_SECRET"]))
+
+
+@pytest.fixture
+def db():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("TRUNCATE platform.device CASCADE")
+        yield c
+
+
+def access(db, serial, value):
+    db.execute("INSERT INTO platform.device (serial, expected, access) VALUES (%s, true, %s) "
+               "ON CONFLICT (serial) DO UPDATE SET access = excluded.access", (serial, value))
+
+
+def worker(**kw):
+    return Client("backend-worker", 8884, **kw)
+
+
+def test_rules_come_from_the_database(db):
+    access(db, "SN-1", "limited")
+    d = Client("device-SN-1")
+    assert d.connected == 0
+    assert d.pub("d2c/SN-1/register") and d.pub("d2c/SN-1/cfg/state") and d.sub("c2d/SN-1/#")
+    assert not d.pub("d2c/SN-1/telemetry") and not d.pub("d2c/SN-2/register") and not d.sub("c2d/SN-2/#")
+    assert not d.sub("#") and not d.sub("$SYS/#") and not d.pub("c2d/SN-1/cmd")
+    access(db, "SN-1", "released")
+    assert d.pub("d2c/SN-1/telemetry") and not d.pub("d2c/SN-2/telemetry")
+    access(db, "SN-1", "limited")
+    assert not d.pub("d2c/SN-1/telemetry")
+    d.close()
+
+
+def test_unknown_is_limited_and_blocked_gets_nothing(db):
+    d = Client("device-SN-2")
+    assert d.pub("d2c/SN-2/register") and not d.pub("d2c/SN-2/telemetry")
+    access(db, "SN-2", "blocked")
+    assert not d.pub("d2c/SN-2/register") and not d.sub("c2d/SN-2/#")
+    d.close()
+
+
+def test_a_device_named_as_the_back_end_gets_none_of_its_rights(db):
+    d = Client("device-worker")
+    assert not d.sub("d2c/#") and not d.pub("c2d/SN-1/cmd")
+    assert d.pub("d2c/worker/register")         # only what any device may
+    d.close()
+
+
+def test_a_wildcard_in_a_name_opens_nothing(db):
+    d = Client("device-hash")
+    assert not d.pub("d2c/SN-1/register") and not d.sub("c2d/#")
+    d.close()
+
+
+def test_each_ca_opens_only_its_own_listener(db):
+    for cert, port in (("device-worker", 8884), ("backend-worker", 8883)):
+        try:
+            assert Client(cert, port).connected != 0
+        except (ssl.SSLError, ConnectionError, OSError):
+            pass
+    i = Client("backend-intruder", 8884)
+    assert not i.sub("d2c/#") and not i.pub("c2d/SN-1/cmd")
+    i.close()
+
+
+def test_the_worker_hears_devices_and_answers_them(db):
+    access(db, "SN-1", "released")
+    w, d = worker(), Client("device-SN-1")
+    assert w.sub("d2c/#") and d.sub("c2d/SN-1/#")
+    assert d.pub("d2c/SN-1/telemetry", b"1") and w.got() == ("d2c/SN-1/telemetry", b"1")
+    assert w.pub("c2d/SN-1/cmd", b"2") and d.got() == ("c2d/SN-1/cmd", b"2")
+    w.close(), d.close()
+
+
+def test_hold_ends_the_session_and_what_was_queued(db):
+    access(db, "SN-3", "released")
+    d = Client("device-SN-3", clean=False)
+    assert d.sub("c2d/SN-3/#")
+    access(db, "SN-3", "limited")
+    r = API.delete("/clients/SN-3")
+    assert r.status_code == 204, r.text
+    assert d.event("disconnect") is not None
+    assert API.get("/clients/SN-3").status_code == 404
+    d.close()
+
+
+def test_blocked_is_refused_at_the_next_connection_and_can_be_undone(db):
+    d = Client("device-SN-3")
+    r = API.post("/banned", json={"as": "username", "who": "SN-3", "by": "worker", "reason": "test", "until": "infinity"})
+    assert r.status_code == 200, r.text
+    API.delete("/clients/SN-3")
+    assert d.event("disconnect") is not None
+    d.close()
+    again = Client("device-SN-3")
+    assert again.connected == 0x8A, again.connected      # banned: a reason code, so the device backs off
+    again.close()
+    assert API.delete("/banned/username/SN-3").status_code == 204
+    back = Client("device-SN-3")
+    assert back.connected == 0
+    back.close()

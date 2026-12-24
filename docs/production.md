@@ -1,0 +1,121 @@
+# From demo to production
+
+Status: draft of 2026-12-24, for the owner's review. The licence notes are a
+starting point, not legal advice. Check the terms of the exact versions you
+use.
+
+**The demo answers one question: how do the cloud and the client work
+together?** It doesn't answer what your platform should be built from, how
+large it must be, or what it will cost. Those answers are different for
+each product, and this page lists the questions.
+
+## 1. What to keep, and what to replace
+
+| Part of the demo | For production |
+|---|---|
+| The rules: store then answer, limited until released, nothing irreversible | **Keep.** They are what makes the system safe |
+| The messages and their schemas | **Keep.** They are the client's contract |
+| PostgreSQL for devices, registrations, configuration and audit | **Often kept,** with backups, a standby and a maintenance plan |
+| PostgreSQL for telemetry | **Usually replaced,** by an analytics platform (section 4) |
+| EMQX, one node | **Decide:** licence, cluster or managed service (section 2) |
+| The worker, one process | **Rework** for several at once (section 3) |
+| The web pages and roles | **Replace** with your own operations tools and sign-on |
+| The demo factory | **Never use.** Real device keys are made in the device or its secure element, and the CA's key is kept offline or in an HSM |
+
+## 2. Licences
+
+| Part | Licence | Watch for |
+|---|---|---|
+| lean-c-iot-client | Apache 2.0 | |
+| This demo's code | Apache 2.0 (proposed) | It doesn't change the licences of what it runs |
+| **EMQX, 5.9 and later** | **Business Source License 1.1. Not open source** | One node is free to run. A cluster needs a commercial licence. So does offering EMQX as a service, or embedding it in a product you sell |
+| PostgreSQL | PostgreSQL License, permissive | |
+| TimescaleDB, if you add it | Two editions: Apache 2.0, and a community licence with more features | The community licence doesn't let you offer it as a database service |
+| Grafana, if you add it | AGPL 3.0 | Matters if you change it and offer it to others |
+
+A production system usually needs more than one broker node, so with EMQX
+**expect to need the commercial licence.** The alternatives, such as
+Mosquitto or a cloud provider's broker, have other limits: the client's
+cloud guide says what each can do.
+
+The demo's release will list every Python package and container image with
+its licence.
+
+## 3. Scale
+
+The demo is for a handful of devices. What stops it from growing:
+
+| Limit | What production needs |
+|---|---|
+| One broker node: when it stops, every device is offline | A cluster or a managed broker |
+| One worker | Several, sharing the messages, while each device's messages stay in order |
+| Each access check may read the database | Caching, and a plan for how long a stale rule may live |
+| **Everyone reconnects at once** after an outage. Each connection costs a TLS handshake, a registration and a configuration report | Capacity for the worst minute, not the average one. Test it |
+| Every reading is a database row | See the example below |
+
+**An example of how fast it grows,** with one message a minute from each
+device:
+
+| Devices | Messages a day | Messages a year |
+|---|---|---|
+| 100 | 144,000 | 53 million |
+| 10,000 | 14.4 million | 5.3 billion |
+| 1,000,000 | 1.44 billion | 526 billion |
+
+At 100 bytes a message, 10,000 devices make 526 GB a year of content alone,
+before indexes and copies.
+
+## 4. Telemetry and analytics
+
+Two kinds of data, with different needs:
+
+| | Platform | Telemetry |
+|---|---|---|
+| **What** | Devices, access, configuration, audit | Readings |
+| **Size** | Grows with the fleet | Grows with the fleet, the rate and time |
+| **Needs** | Transactions: a wrong row can release a device | Cheap storage and large queries |
+| **Typical choice** | PostgreSQL | Databricks, Snowflake, BigQuery, or a time-series database |
+
+So the demo keeps them apart, and production can go like this:
+
+```mermaid
+flowchart LR
+    D["Devices"] --> B["Broker"]
+    B -- "registration, configuration,<br/>commands" --> W["Worker"] --> P[("PostgreSQL")]
+    B -- "telemetry" --> S["Stream or<br/>object storage"] --> A["Analytics platform,<br/>such as Databricks"]
+    P -. "which device is what,<br/>for reports" .-> A
+```
+
+EMQX, for example, documents a route to Databricks through Amazon S3. We
+haven't tried it.
+
+**Keep the safety rule when you split them:** the broker must refuse
+telemetry from a device that isn't released, because the worker no longer
+sees it.
+
+## 5. Cost
+
+Work it out for your own fleet, before choosing. This is what the bill
+usually follows:
+
+| What | Decided by |
+|---|---|
+| Connections | The number of devices, and whether they stay connected |
+| Messages | How often each device sends. Some services count large messages as several |
+| Telemetry stored | Message size, how long it is kept, and how many copies |
+| Analytics | How often queries and dashboards run, often more than the storage |
+| Data transfer | What leaves the cloud, or crosses its regions |
+| Licences and support | EMQX above one node, and support contracts |
+| People | Running a broker and database yourself around the clock |
+
+**The cheapest message is the one not sent.** Sending every 5 minutes
+instead of every minute removes 80% of the telemetry messages. The interval
+is part of the device's configuration, so it can be changed after delivery.
+Several readings in one message, and short retention for raw data, help too.
+
+## 6. Missing on purpose
+
+High availability, backups and recovery, monitoring of the platform itself,
+single sign-on, several customers, rate limits for each device, secrets
+management, a security review of the back end, data protection rules for
+your market, and a process for updating the components.

@@ -34,12 +34,23 @@ start experiments experiments/run.sh; finish      # with a broker and a database
 # The tests' groups all run in this one container. Ubuntu 24.04's Podman
 # (4.9, as on GitHub's runners) answers name lookups late or not at all while
 # containers join or leave a network, so none does while they run: this one
-# joins before the demo's parts do.
+# joins before the demo's parts do. The tests themselves look nothing up:
+# they stop and start parts, and are here to try the demo, not Podman.
 podman network exists ${p}_inside || podman network create --internal ${p}_inside >/dev/null
 podman run -d --init --name ${p}_tests --network ${p}_inside -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
     -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
+# The parts' addresses, for the tests: again after each start, as they can change.
+addresses() {
+    hosts=$(podman inspect -f '{{.HostsPath}}' ${p}_tests)
+    echo "127.0.0.1 localhost" > "$hosts"
+    for part in web emqx db; do
+        echo "$(podman inspect -f "{{(index .NetworkSettings.Networks \"${p}_inside\").IPAddress}}" ${p}_${part}_1) $part" >> "$hosts"
+    done
+}
+: > "$(podman inspect -f '{{.ResolvConfPath}}' ${p}_tests)"      # a name that isn't there fails at once
+addresses
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
 for t in real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
@@ -54,7 +65,7 @@ podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
 start worker_killed py tests/system/restart.py -m after; finish
 podman stop -t 5 ${p}_db_1 >/dev/null
 start database_stopped py tests/system/database_stopped.py; finish
-podman start ${p}_db_1 >/dev/null
+podman start ${p}_db_1 >/dev/null; addresses
 start database_restarted py tests/system/restart.py -m after; finish
 
 # No name lookup of the worker is answered: it asks the tests' container,

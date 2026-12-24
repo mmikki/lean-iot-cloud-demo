@@ -144,11 +144,10 @@ class Requests:
         except (ValueError, TypeError, KeyError) as e:
             raise Refused(f"Not possible: {e}") from None
 
-    def agree_on_who_is_shut_out(self, have: set[str]) -> None:
-        """The broker's ban list is a copy of the database, which wins. `have`
-        may be a little old: a ban made or ended since is only made or ended
-        once more."""
+    def agree_on_who_is_shut_out(self) -> None:
+        """The broker's ban list is a copy of the database, which wins."""
         want = {s for s, in self.db.execute("SELECT serial FROM platform.device WHERE access = 'blocked'")}
+        have = self.broker.shut_out_now()
         for serial in want - have:
             self.broker.shut_out(serial)
             self.broker.end_session(serial)

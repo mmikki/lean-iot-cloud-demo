@@ -30,7 +30,6 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .address import connect_to_database
 from .config_store import from_json
 
 log = logging.getLogger("web")
@@ -85,7 +84,8 @@ def connect():
     password = Path(os.environ.get("SECRETS_DIR", "/run/secrets")) / "db-password"
     for attempt in (1, 2):
         try:
-            return connect_to_database("demo_web", password.read_text().strip(), row_factory=dict_row)
+            return psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_web",
+                                   password=password.read_text().strip(), row_factory=dict_row, connect_timeout=3)
         except psycopg.OperationalError as e:
             log.warning("no connection to the database, attempt %d of 2: %s", attempt, e)
             if attempt == 2:

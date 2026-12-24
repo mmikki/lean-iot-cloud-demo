@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import httpx
 
-from .address import Address, Unknown
-
 OURS = "demo-worker"
 
 
@@ -17,22 +15,12 @@ class BrokerError(Exception):
 
 class Emqx:
     def __init__(self, url: str, secret: str):
-        self.url = httpx.URL(f"{url}/api/v5/")
-        self.address = Address(self.url.host)
-        # No step may take longer than this. The API is plain HTTP inside
-        # the installation's own network, so an address does for the name.
-        self.http = httpx.Client(auth=("worker", secret), timeout=httpx.Timeout(5, connect=2))
+        self.http = httpx.Client(base_url=f"{url}/api/v5", auth=("worker", secret), timeout=5)
 
     def _ask(self, method: str, path: str, ok: tuple[int, ...], **kw) -> httpx.Response:
         try:
-            address = self.address.now()
-            url = self.url.copy_with(host=address).join(path.lstrip("/"))
-            r = self.http.request(method, url, **kw)
-        except Unknown as e:
-            raise BrokerError(f"the broker's API can't be asked: {e}") from None
+            r = self.http.request(method, path, **kw)
         except httpx.HTTPError as e:
-            if isinstance(e, httpx.ConnectError | httpx.ConnectTimeout):
-                self.address.forget(address)
             raise BrokerError(f"the broker's API didn't answer: {type(e).__name__}") from None
         if r.status_code not in ok:
             raise BrokerError(f"the broker's API answered {r.status_code}")

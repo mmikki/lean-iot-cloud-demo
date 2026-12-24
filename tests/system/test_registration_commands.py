@@ -1,5 +1,7 @@
 import time
 
+import dcbor
+import recon
 from conftest import until
 
 
@@ -17,6 +19,42 @@ def test_a_resent_registration_is_stored_once_and_answered_again(cloud, device):
         d.publish("register", body)
         until(lambda: d.answer == "hold")
     assert [r for r, _ in stored(cloud, d.serial)].count(body["req"]) == 1
+
+
+def test_a_released_device_with_an_old_configuration_is_held_until_it_is_right(cloud, device):
+    d = device("T-SYNC-CFG")
+    cloud.released(d.serial)
+    until(lambda: d.answer == "stored")
+    d.stop()
+    until(lambda: not cloud.operator("GET", f"/devices/{d.serial}")[1]["online"])
+    new = {"enabled": True, "interval_s": 8}
+    assert cloud.operator.ask("PUT", f"/devices/{d.serial}/config/telemetry", {"schema": 1, "content": new}) == ("done", None)
+    answers = []
+    d.on_answer = lambda word: answers.append((word, d.content("telemetry") == new))
+    d.start()
+    until(lambda: d.answer == "stored")
+    assert answers[0] == ("hold", False) and answers[-1] == ("stored", True)
+
+
+def test_a_device_in_step_is_stored_at_once(cloud, device):
+    d = device("T-SYNC-OK")
+    cloud.released(d.serial)
+    until(lambda: d.answer == "stored")
+    announced = {**d.core.limits.announce(), "state": recon.h(dcbor.encode(
+        {n: [e["schema"], recon.h(e["content"])] for n, e in d.core.flash["domains"].items()})).hex()}
+    answers = []
+    d.on_answer = lambda word: answers.append(word)
+    d.publish("register", d.registration(announced))
+    until(lambda: answers)
+    assert answers == ["stored"]
+
+
+def test_a_device_that_asks_whether_we_hear_it_is_answered(cloud, device):
+    d = device("T-CHECK-1")
+    cloud.released(d.serial)
+    until(lambda: d.answer == "stored")
+    d.publish("check", {"id": "5f3a90c1"})
+    assert until(lambda: d.checked) == {"id": "5f3a90c1"}
 
 
 def test_a_serial_number_that_isnt_the_certificates_is_refused(cloud, device):

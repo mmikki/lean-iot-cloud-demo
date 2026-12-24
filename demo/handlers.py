@@ -9,11 +9,13 @@ import hashlib
 import json
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass
 
 import dcbor
 import psycopg
+import recon
 from cloud import REJECTED, Cloud
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -28,6 +30,7 @@ FIRST_CONFIG = {"telemetry": (1, {"enabled": True, "interval_s": 5})}
 COMMAND_RETRY_S = int(os.environ.get("COMMAND_RETRY_S", "10"))
 NO_REPORT_S = int(os.environ.get("NO_REPORT_S", "120"))
 KEEP_REGISTRATIONS = 20
+COMMAND_ID = re.compile(r"[A-Za-z0-9._:-]{1,32}", re.ASCII)
 CONFIG_TYPES = ("state", "content", "audit")
 
 
@@ -81,6 +84,8 @@ class Handlers:
                     self.sink.store(readings(serial, self._numbers(rest, payload), self.now()))
                 elif rest == "reply":
                     self._reply(serial, payload)
+                elif rest == "check":
+                    return self._check(serial, payload)
                 return []
         except psycopg.OperationalError:
             raise       # the database is away: not the message's fault, and it isn't acknowledged
@@ -118,22 +123,59 @@ class Handlers:
         if body["serial"] != serial:
             answer, reason = "refused", "the serial number isn't the certificate's"
             alarm(self.db, serial, "serial_mismatch", f"it registers as {body['serial']}")
-        elif access == "released":
-            answer, reason = "stored", None
         else:
-            answer, reason = "hold", "not released"
+            answer, reason = "hold", "not released"     # until the word below
         row = self.db.execute(
             "INSERT INTO platform.registration (serial, req, body, answer) VALUES (%s, %s, %s, %s) ON CONFLICT "
-            "(serial, req) DO UPDATE SET answer = excluded.answer, answered_at = now() RETURNING id",
+            "(serial, req) DO UPDATE SET received_at = platform.registration.received_at RETURNING id",
             (serial, body["req"], Jsonb(body), answer)).fetchone()
         self.db.execute("UPDATE platform.device SET registration = %s, online = true WHERE serial = %s", (row[0], serial))
         self.db.execute("DELETE FROM platform.registration WHERE serial = %s AND id <= (SELECT id FROM "
                         "platform.registration WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
                         (serial, serial, KEEP_REGISTRATIONS))
-        if answer != "refused" and body["config"].get("model") == "recon":
-            with self._cloud(serial) as cloud:
-                cloud.registered(serial, body["config"])
+        if answer != "refused":
+            if body["config"].get("model") == "recon":
+                with self._cloud(serial) as cloud:
+                    cloud.registered(serial, body["config"])
+                    if body["config"].get("state") == _digest(cloud.devices[serial]):
+                        self.db.execute("UPDATE platform.registration SET config_known = true WHERE id = %s", (row[0],))
+            answer, reason = self.word(serial)
         return [self.registration_answer(serial, body["req"], answer, reason)]
+
+    def word(self, serial: str) -> tuple[str, str | None]:
+        """Our current word on the device's registration, and its reason.
+        `stored` opens the device's gate: only once it is released, and its
+        configuration is what we want, or nothing of ours is on its way to
+        it. What a technician changed on site doesn't hold it: that is a
+        person's to decide, and shown."""
+        access, ident, answer, known, reconciled, pending = self.db.execute(
+            "SELECT d.access, r.id, r.answer, r.config_known, coalesce(r.body->'config'->>'model', '') = 'recon', "
+            "EXISTS (SELECT 1 FROM platform.config_domain c WHERE c.serial = d.serial AND c.status = 'pending') "
+            "FROM platform.device d JOIN platform.registration r ON r.id = d.registration WHERE d.serial = %s",
+            (serial,)).fetchone()
+        if answer == "refused":
+            return "refused", "the serial number isn't the certificate's"
+        if access != "released":
+            now, reason = "hold", "not released"
+        elif answer == "stored":
+            return "stored", None       # for this connection: a later change doesn't shut the gate
+        elif reconciled and not known:
+            now, reason = "hold", "its configuration isn't what we want, or isn't known yet"
+        elif reconciled and pending:
+            now, reason = "hold", "its configuration is on its way"
+        else:
+            now, reason = "stored", None
+        if now != answer:
+            self.db.execute("UPDATE platform.registration SET answer = %s, answered_at = now() WHERE id = %s", (now, ident))
+        return now, reason
+
+    def tell_if_stored(self, serial: str) -> list[Send]:
+        """`stored`, at once, to a device that has been told `hold`."""
+        row = self.db.execute("SELECT r.req FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
+                              "WHERE d.serial = %s AND r.answer = 'hold'", (serial,)).fetchone()
+        if row is None or self.word(serial)[0] != "stored":
+            return []
+        return [self.registration_answer(serial, row[0], "stored", None)]
 
     def registration_answer(self, serial: str, req: str, answer: str, reason: str | None) -> Send:
         message = {"v": 1, "req": req, "result": answer, "time": self.now().strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -150,6 +192,15 @@ class Handlers:
             raise Invalid("a reply without a command's ID") from None
         self.db.execute("UPDATE platform.command SET state = 'answered', answer = %s, answered_at = now() "
                         "WHERE id = %s AND serial = %s AND state IN ('sent', 'expired')", (Jsonb(body), ident, serial))
+
+    def _check(self, serial: str, payload: bytes) -> list[Send]:
+        """The device asks whether anybody still hears it, and restarts
+        itself after days without an answer. It is answered here, after the
+        database, so that an answer means that all of it works."""
+        ident = read_json(payload, 256).get("id")
+        if not isinstance(ident, str) or not COMMAND_ID.fullmatch(ident):
+            raise Invalid("a check without an ID")
+        return [Send(f"c2d/{serial}/check/ack", _json({"id": ident}))]
 
     # --- Configuration --------------------------------------------------------------
 
@@ -176,7 +227,10 @@ class Handlers:
             for domain, status in cloud.devices[serial].status.items():
                 if status == REJECTED and before.get(domain) != REJECTED:
                     alarm(self.db, serial, "config_rejected", f"{domain}: the device refused our change, or took it back")
-        return cloud.sends(serial)
+        if kind == "state" and message.get("full"):
+            self.db.execute("UPDATE platform.registration SET config_known = true WHERE id = "
+                            "(SELECT registration FROM platform.device WHERE serial = %s)", (serial,))
+        return cloud.sends(serial) + self.tell_if_stored(serial)
 
     def _domains(self, serial: str) -> set[str]:
         return {d for d, in self.db.execute("SELECT domain FROM platform.config_domain WHERE serial = %s", (serial,))}
@@ -233,10 +287,10 @@ class Handlers:
         configuration: we don't know what it runs with."""
         self.db.execute(
             "INSERT INTO platform.alarm (serial, kind, detail) SELECT d.serial, 'no_report', "
-            "'it registered, but never reported its configuration' FROM platform.device d "
+            "'it registered, but hasn''t reported its configuration' FROM platform.device d "
             "JOIN platform.registration r ON r.id = d.registration WHERE d.online AND d.access <> 'blocked' "
             "AND r.received_at < now() - make_interval(secs => %s) AND r.body->'config'->>'model' = 'recon' "
-            "AND NOT EXISTS (SELECT 1 FROM platform.config_domain c WHERE c.serial = d.serial AND c.reported IS NOT NULL) "
+            "AND NOT r.config_known "
             "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (NO_REPORT_S,))
 
     # --- Who comes and goes ---------------------------------------------------------------
@@ -295,6 +349,14 @@ class _OneDevice:
     def __exit__(self, kind, *_) -> None:
         if kind is None:
             config_store.save(self.db, self.cloud.devices[self.serial], self.cloud.contents)
+
+
+def _digest(rec) -> str:
+    """What a device in step with us announces as its `state`: each domain's
+    schema and content's hash, ours where we want something."""
+    want = {d: [v["schema"], v["content"]] for d, v in rec.view.items()}
+    want |= {d: [schema, recon.h(content)] for d, (schema, content) in rec.desired.items()}
+    return recon.h(dcbor.encode(want)).hex()
 
 
 def _json(message: dict) -> bytes:

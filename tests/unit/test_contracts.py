@@ -40,3 +40,13 @@ def test_everything_listens_on_this_computer_only():
     services = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
     published = {n: s["ports"] for n, s in services.items() if "ports" in s}
     assert list(published) == ["web"] and all(p.startswith("127.0.0.1:") for p in published["web"])
+
+
+def test_the_duty_table_names_tests_that_exist():
+    """EVD-2"""
+    tests = "".join(p.read_text() for p in (ROOT / "tests/system").glob("test_*.py"))
+    named = re.findall(r"`([a-z_]+)`", "".join(line.rsplit("|", 2)[1] for line in
+                                              (ROOT / "docs/duties.md").read_text().splitlines() if line.startswith("|")))
+    assert len(named) > 20
+    for name in named:
+        assert f"def test_{name}(" in tests or (ROOT / f"tests/system/{name}.py").exists(), name

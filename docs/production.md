@@ -1,6 +1,6 @@
 # From demo to production
 
-Status: draft of 2026-12-24, for the owner's review. The licence notes are a
+The licence notes are a
 starting point, not legal advice. Check the terms of the exact versions you
 use.
 
@@ -38,8 +38,8 @@ A production system usually needs more than one broker node, so with EMQX
 Mosquitto or a cloud provider's broker, have other limits: the client's
 cloud guide says what each can do.
 
-The demo's release will list every Python package and container image with
-its licence.
+[licences.md](licences.md) lists every Python package and container image
+of the demo with its licence.
 
 ## 3. Scale
 
@@ -95,7 +95,9 @@ sees it.
 
 ## 5. Cost
 
-Work it out for your own fleet, before choosing. This is what the bill
+Work it out for your own fleet, before choosing. `tools/volume.py` turns the
+number of devices and their message interval into messages, rows and storage
+a month. It gives no prices: put its numbers into your provider's calculator. This is what the bill
 usually follows:
 
 | What | Decided by |

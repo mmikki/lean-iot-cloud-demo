@@ -55,6 +55,9 @@ CREATE TABLE platform.registration (
     received_at timestamptz NOT NULL DEFAULT now(),
     answer      text NOT NULL CHECK (answer IN ('stored', 'hold', 'refused')),
     answered_at timestamptz NOT NULL DEFAULT now(),
+    -- We know what configuration it has on this connection: its digest was
+    -- what we want, or its full report has come.
+    config_known boolean NOT NULL DEFAULT false,
     UNIQUE (serial, req)                    -- a resent registration stores nothing new
 );
 ALTER TABLE platform.device ADD FOREIGN KEY (registration) REFERENCES platform.registration;

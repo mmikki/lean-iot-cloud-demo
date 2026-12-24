@@ -1,7 +1,5 @@
 # lean-iot-cloud-demo
 
-*In development: designed, with its main risks tested. It can't be started yet.*
-
 > **For demonstration only. Don't run this in production.**
 >
 > This project shows how a cloud can work with devices that use
@@ -17,10 +15,42 @@ This project is the other end of all that: a broker, a database, a small
 back end and a web page to operate it from, with the real client as the
 device.
 
+## Try it
+
+You need Podman (or Docker, not tested yet) and Python 3 on Linux. The
+first start builds two container images, and downloads several more.
+
+```sh
+./demo.sh up
+```
+
+It prints the page's address, on this computer only, and two operators'
+passwords. Every key and password is made new for your installation.
+
+1. Sign in as **releaser** and open `DEMO-0001`. It is connected but held:
+   it may register, and nothing else. **Release** it, with a reason.
+2. Its configuration arrives, its telemetry starts, and the chart grows.
+3. Sign in as **operator**, for example in a private window. Send a **ping**.
+   Change the `telemetry` domain's `interval_s`.
+4. Release `MODEL-0001` too, then run `./demo.sh local-edit 30`: a technician
+   changes its interval on site. The page shows the drift, and you decide.
+5. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
+
+`DEMO-…` devices run the real client. `MODEL-0001` is a small Python model of
+a device, because the client's reference application takes no local edits.
+
+`./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
+keys and data. `./test.sh` runs the tests, in an installation of their own.
+
+## Read more
+
 | Document | What it says |
 |---|---|
 | [docs/requirements.md](docs/requirements.md) | What the demo must do, and in which order |
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
+| [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |
+| [docs/limits.md](docs/limits.md) | What the demo takes, measured |
+| [docs/licences.md](docs/licences.md) | Every component and its licence |
 | [docs/production.md](docs/production.md) | What an integrator must decide before production |

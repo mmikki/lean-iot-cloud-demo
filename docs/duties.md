@@ -1,0 +1,38 @@
+# The cloud's duties, in this demo
+
+The client's [cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/main/docs/cloud-guide.md),
+section 1, lists what the cloud must do. This table says where the demo does
+each, and which test shows it. Tests are in `tests/system/` unless another
+place is given.
+
+| The cloud must | Done in | Shown by |
+|---|---|---|
+| Authorize by the certificate's identity | [emqx.conf](../broker/emqx.conf): user name from the certificate. `broker.rules()` in [schema.sql](../db/schema.sql) | `test_access`: `a_device_cant_speak_for_another` |
+| Tie the client ID to that identity | emqx.conf: `clientid_override`, with a prefix for each listener | `test_access`: `a_device_named_as_the_back_end_isnt_the_back_end` |
+| Acknowledge a registration only after storing it | [handlers.py](../demo/handlers.py): `message()` returns what to send, and the worker sends it after the commit | `test_registration_commands`: `a_resent_registration_is_stored_once_and_answered_again` |
+| Handle a resent registration idempotently | `_register()`, and a unique index | The same test |
+| Keep every device limited until released | `device.access`, read by `broker.rules()` | `test_access`: `a_device_cant_skip_its_release` |
+| Releasing takes more authority than configuring | Two operator rights, checked by the web part, the database and the worker | `test_api`: `each_operator_only_what_they_may`. `experiments/test_schema.py` |
+| Send a device away at the broker | [requests.py](../demo/requests.py): `_block()` | `test_access`: `shut_out_and_let_in_again` |
+| Acknowledge a report only after storing it | `_config()`, as for registrations | The proof of concept's scenarios, `experiments/poc.sh` |
+| Judge a change by the device's state | [recon/cloud.py](../recon/cloud.py) | The same scenarios, and `test_configuration` |
+| Keep to the limits the device announces | `recon/cloud.py`: `fits()`, for a domain's size | `test_configuration`: `what_the_device_cant_take_is_refused_at_once` |
+| Monitor for unknown or misbehaving devices | Alarms: unknown device, serial mismatch, invalid message, clone, refused publish, flapping, rejected change, no report | `test_access`, `test_untrusted` |
+| **Shut them out automatically** | **Not done.** The demo raises an alarm, and a person decides | |
+| Deauthorize rather than revoke, and end the connection | `_hold()` and `_block()`: the rules first, then the session | `test_access`: `hold_ends_the_session_and_narrows_it` |
+| **Hold, release or shut out in batches** | **Not done.** One device at a time | |
+| Refuse with a reason code | EMQX's ban list: 0x8A | `test_access`: `shut_out_and_let_in_again` |
+| Expect a reply to each command, and send it again | `commands()`: the same ID until answered or expired | `test_registration_commands`: `an_unanswered_command_goes_again_with_its_id` |
+| Commands only after `stored`, with an expiry | `commands()` | `test_registration_commands`: `a_held_device_gets_no_command`, `a_command_expires` |
+| **Maintenance for a held device, with more authority** | **Not done.** No restart or software update yet: step 4 | |
+| Nothing that can't be undone | No operation revokes a certificate or deletes a device | `test_access`: `shut_out_and_let_in_again` |
+
+From the guide's later sections:
+
+| The cloud should | Done in | Shown by |
+|---|---|---|
+| Hold a device whose configuration isn't what you intend, until it is | `word()` | `test_registration_commands`: `a_released_device_with_an_old_configuration_is_held_until_it_is_right` |
+| Answer a device that asks whether it is still heard | `_check()` | `test_registration_commands`: `a_device_that_asks_whether_we_hear_it_is_answered` |
+| Treat what a device sends as untrusted | [contract.py](../demo/contract.py), and text only in [app.js](../demo/static/app.js) | `test_untrusted`, `tests/browser.py` |
+| **Tell a person when checks stop coming** | **Not done** | |
+| **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm | |

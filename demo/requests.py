@@ -78,15 +78,9 @@ class Requests:
             for domain, (schema, content) in FIRST_CONFIG.items():
                 if domain not in cloud.devices[serial].desired and cloud.devices[serial].status.get(domain) in (None, "ok"):
                     cloud.desire(serial, domain, schema, content)
-        # The answer after the rules, in the same order for the device: its
-        # gate opens only once the broker lets it through.
-        sends = []
-        row = self.db.execute("SELECT r.id, r.req FROM platform.registration r JOIN platform.device d "
-                              "ON d.registration = r.id WHERE d.serial = %s AND r.answer = 'hold'", (serial,)).fetchone()
-        if row:
-            self.db.execute("UPDATE platform.registration SET answer = 'stored', answered_at = now() WHERE id = %s", (row[0],))
-            sends.append(self.handlers.registration_answer(serial, row[1], "stored", None))
-        return sends + cloud.sends(serial), ()
+        # `stored` comes after the rules are wider, and once the device
+        # reports the configuration it gets here.
+        return cloud.sends(serial) + self.handlers.tell_if_stored(serial), ()
 
     def _hold(self, serial, access, args, who):
         if access == "blocked":

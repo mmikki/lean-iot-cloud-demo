@@ -1,6 +1,7 @@
 # Architecture
 
-Status: designed on 2026-12-24. The experiments in section 7 have been run.
+Status: built as designed, on 2026-12-24. What the tests changed is marked in
+sections 5 and 7.
 
 Its two contracts are [api/openapi.yaml](../api/openapi.yaml), for operators and
 programs, and the client's own `api/` directory, for devices. The data is in
@@ -58,7 +59,8 @@ what that means for production.
 | A-7 | The reconciliation is the client's proof of concept, copied unchanged | It is proven by its own tests, and a test compares the copy with the client's release | Writing it again |
 | A-8 | No table of outgoing messages | Every answer to a device is one that it asks for again | An outbox |
 | A-9 | The worker checks each request a second time | A request can wait while the device or the operator's rights change | Trusting the web part |
-| A-10 | Web pages made on the server, with little JavaScript | Nothing to build, and easy to read | A separate front-end application |
+| A-10 | One page and one plain JavaScript file, using the same API as any program | Nothing to build, and the API is proven by being used | A separate front-end application |
+| A-11 | One device is a Python model, `MODEL-0001` | It takes local edits, so drift and conflicts can be seen. It is the client's proof of concept's device, and says that it is a model | Showing only what the reference application does |
 
 ## 3. A device's first connection
 
@@ -79,17 +81,19 @@ sequenceDiagram
     R->>P: release (through the web part)
     P-->>W: a request is waiting
     W->>P: widen the access rules
-    D->>W: the same registration, asked again
+    W->>D: configuration: telemetry on
+    D->>W: report: I have it
     W->>D: stored
     Note over D: its gate opens
-    W->>D: configuration: telemetry on
     D->>W: telemetry
 ```
 
 **The order matters.** The broker's rules are widened before the device
-is told `stored`; otherwise its first telemetry would be refused. A device
-asks again on its own schedule, up to 5 minutes apart, so the worker also
-sends the new word at once.
+is told `stored`; otherwise its first telemetry would be refused. And
+`stored` waits until the device reports the configuration we want, so a
+device that was away through a change doesn't work with the old one. A
+device asks again on its own schedule, up to 5 minutes apart, so the worker
+also sends the new word at once.
 
 **To hold a device, the order is the reverse:** narrow the rules, end its
 session, and answer its next registration `hold`. EMQX's documentation
@@ -114,6 +118,9 @@ the settings, and the experiments test each:
 | `authorization.cache` and `node_cache`: off | **Two caches, both on by default.** With the second still on, a device kept its old rights after a hold, and kept them even with the database stopped. The entries live a minute |
 | Two listeners, each with its own CA and zone | The rules function gets the zone, which a client can't choose. A device whose certificate says `worker` is still a device |
 | User name and client ID from the certificate | A client can't name itself |
+| `clientid_override`, with `d:` before a device's ID and `b:` before the back end's | **Found by a test.** A client ID is one session in the whole broker, whichever the listener. A device whose certificate said `worker` got none of the worker's rights, but pushed it off the broker |
+| A rule that republishes refused publishes to `demo/refused` | The worker makes an alarm of them |
+| `max_packet_size`, `max_session_expiry_interval` | The defaults are 1 MB and forever |
 | `sys_event_messages` for clients | The worker sees who comes and goes. A clone shows as a session `discarded` |
 | REST API with a key made at the first start | Not published to the host |
 
@@ -147,3 +154,4 @@ and `experiments/poc.sh`:
 | 3 | Do release, hold and block act on a connected device? | Yes. Ending the session also ends its subscriptions. A blocked device is refused with a reason code (0x8A), so it backs off |
 | 4 | Can the reconciliation keep its state in PostgreSQL, unchanged? | Yes. All 368 of its own scenarios pass, with 63,633 operations each saved to PostgreSQL and loaded back, 300 random runs with lost messages among them |
 | 5 | Does the worker see connections, and a clone? | Yes |
+| 6 | Can a device disturb the back end by its name alone? | **It could,** until each listener had its own prefix for client IDs (section 5) |

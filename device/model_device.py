@@ -41,6 +41,8 @@ class ModelDevice:
         self.connections: queue.Queue[int] = queue.Queue()
         self.ends: queue.Queue[int] = queue.Queue()
         self.reply_to_commands = True
+        self.checked = None                 # the last answer to a check
+        self.on_answer = lambda word: None
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, serial, protocol=mqtt.MQTTv5)
         c.tls_set_context(tls)
         c.reconnect_delay_set(1, 30)
@@ -103,6 +105,9 @@ class ModelDevice:
             if kind == "register/ack":
                 self.answer = json.loads(message.payload)["result"]
                 self.core.answered()
+                self.on_answer(self.answer)
+            elif kind == "check/ack":
+                self.checked = json.loads(message.payload)
             elif kind == "cmd":
                 self._command(json.loads(message.payload))
             elif kind.startswith("cfg/"):

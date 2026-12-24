@@ -65,7 +65,7 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `alarm`, what people must see; `audit`,
-who did what; `worker`, its sign of life; and `telemetry.reading`.
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life; and `telemetry.reading`.
 
 ## 3. A device's access
 
@@ -83,8 +83,8 @@ stateDiagram-v2
   `broker.rules()` at each publish and subscription.
 - **Leaving `blocked` leads to `limited`,** never straight back to `released`.
 - **EMQX's ban list is a copy** of the blocked devices, so that they are
-  refused at the connection. The worker compares the two at its start, and
-  the database wins.
+  refused at the connection. The worker compares the two at its start and
+  every minute, and the database wins.
 - **A device the database doesn't know is limited too:** it may register,
   which is how we learn of it.
 

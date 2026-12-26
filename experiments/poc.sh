@@ -17,9 +17,11 @@ fi
 cp "$POC"/*.py build/poc/; cp experiments/poc_conftest.py build/poc/conftest.py
 podman network create $n >/dev/null
 # fsync off: throwaway data. Trust: nobody else is on this network.
-podman run -d --name $n-db --network $n --network-alias db -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
+podman run -d --name $n-db --network $n -e POSTGRES_HOST_AUTH_METHOD=trust --tmpfs /var/lib/postgresql \
     -v "$PWD/db/schema.sql:/schema.sql:ro,z" docker.io/library/postgres:18 -c fsync=off -c synchronous_commit=off >/dev/null
 until podman exec $n-db pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done
+# Its address, so that the parts don't ask Podman's name server, which fails now and then under their load.
+ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $n-db); [ -n "$ip" ]
 s=0 pids=
 for part in ${PARTS:-"test_acks.py,test_fallback.py,test_limits.py,test_rebase.py,test_phase3.py" test_windfarm.py shard0 shard1 shard2}; do
     case $part in shard*) export_shard=${part#shard} files="test_phase1.py test_phase2.py" ;;
@@ -28,7 +30,7 @@ for part in ${PARTS:-"test_acks.py,test_fallback.py,test_limits.py,test_rebase.p
     podman exec $n-db createdb -U postgres "$db"
     # The roles belong to the whole server: the second time they exist already.
     podman exec $n-db sh -c "sed 's/^CREATE ROLE \\(.*\\) LOGIN;/DO \$\$ BEGIN CREATE ROLE \\1 LOGIN; EXCEPTION WHEN duplicate_object THEN END \$\$;/' /schema.sql | psql -q -v ON_ERROR_STOP=1 -U postgres -d $db" >/dev/null
-    podman run --rm --init --name $n-$db --network $n -v "$PWD:/work:ro,z" -w /work/build/poc -e PYTHONDONTWRITEBYTECODE=1 -e RECON_DEVICE=py -e SHARD="$export_shard" \
+    podman run --rm --init --name $n-$db --network $n --add-host "db:$ip" -v "$PWD:/work:ro,z" -w /work/build/poc -e PYTHONDONTWRITEBYTECODE=1 -e RECON_DEVICE=py -e SHARD="$export_shard" \
         -e ADMIN_DSN="host=db dbname=$db user=postgres" $img \
         python -m pytest -q -p no:cacheprovider --durations=2 $files ${K:+-k "$K"} > "build/poc/$db.log" 2>&1 &
     pids="$pids $!"

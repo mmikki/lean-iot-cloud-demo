@@ -11,7 +11,7 @@ section 2, says what to watch for.
 | **EMQX** | 6.3.3 | **Business Source License 1.1: not open source** |
 | PostgreSQL | 18 | PostgreSQL License |
 | Python | 3.13 | PSF License 2.0 |
-| lean-c-iot-client, and the parts it links | 0.5.0 | Apache 2.0. Its own repository lists the parts |
+| lean-c-iot-client, and the parts it links | 0.6.0 | Apache 2.0. Its own repository lists the parts |
 | SoftHSM2 | Debian's | BSD-2-Clause |
 | OpenSC | Debian's | LGPL 2.1 or later |
 | Debian, the base of the images | | Many; in each image under `/usr/share/doc` |

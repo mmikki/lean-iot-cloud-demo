@@ -8,7 +8,8 @@ place is given.
 | The cloud must | Done in | Shown by |
 |---|---|---|
 | Authorize by the certificate's identity | [emqx.conf](../broker/emqx.conf): user name from the certificate. `broker.rules()` in [schema.sql](../db/schema.sql) | `test_access`: `a_device_cant_speak_for_another` |
-| Tie the client ID to that identity | emqx.conf: `clientid_override`, with a prefix for each listener | `test_access`: `a_device_named_as_the_back_end_isnt_the_back_end` |
+| Tie the client ID to that identity | emqx.conf: `clientid_override` | `test_access`: `a_device_named_as_the_back_end_isnt_the_back_end` |
+| Keep the back end's client IDs apart from the devices' | `clientid_override`, with a prefix for each listener | The same test |
 | Acknowledge a registration only after storing it | [handlers.py](../demo/handlers.py): `message()` returns what to send, and the worker sends it after the commit | `test_registration_commands`: `a_resent_registration_is_stored_once_and_answered_again` |
 | Handle a resent registration idempotently | `_register()`, and a unique index | The same test |
 | Keep every device limited until released | `device.access`, read by `broker.rules()` | `test_access`: `a_device_cant_skip_its_release` |
@@ -20,6 +21,7 @@ place is given.
 | Monitor for unknown or misbehaving devices | Alarms: unknown device, serial mismatch, invalid message, clone, refused publish, flapping, rejected change, no report | `test_access`, `test_untrusted` |
 | **Shut them out automatically** | **Not done.** The demo raises an alarm, and a person decides | |
 | Deauthorize rather than revoke, and end the connection | `_hold()` and `_block()`: the rules first, then the session | `test_access`: `hold_ends_the_session_and_narrows_it` |
+| **Give the server certificates that live for weeks, with a new key at each renewal** | **Not done.** The demo factory makes one for a year, and nothing renews it. The device doesn't check whether it is revoked | |
 | **Hold, release or shut out in batches** | **Not done.** One device at a time | |
 | Refuse with a reason code | EMQX's ban list: 0x8A | `test_access`: `shut_out_and_let_in_again` |
 | Expect a reply to each command, and send it again | `commands()`: the same ID until answered or expired | `test_registration_commands`: `an_unanswered_command_goes_again_with_its_id` |

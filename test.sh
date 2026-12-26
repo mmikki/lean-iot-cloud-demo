@@ -14,8 +14,7 @@ remove() {
 clean() { [ -n "${KEEP:-}" ] || remove; }
 trap clean EXIT; trap 'exit 1' INT TERM
 remove
-podman build -q -t localhost/lean-iot-cloud-demo:dev . >/dev/null
-podman build -q -t localhost/lean-iot-cloud-demo-device:dev device >/dev/null
+./demo.sh images > $out/images.log 2>&1 || { tail -20 $out/images.log; exit 1; }
 podman build -q -t localhost/lean-iot-cloud-demo-browser:dev tests >/dev/null 2>&1
 podman run --rm localhost/lean-iot-cloud-demo-device:dev tar -C /usr/local/share/lean-c-iot-client -c . | tar -x -C $out/pinned
 failed=0 pids= names=
@@ -40,7 +39,7 @@ podman run -d --init --name ${p}_tests --network ${p}_inside \
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
-for t in names real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names real_device emulated_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The page, now that there is something to see on it.

@@ -1,24 +1,58 @@
-# The demo's devices: lean-c-iot-client's Linux reference application, built
-# from the pinned release, each with its key in a software token (SoftHSM2,
-# standing in for a secure element). Also runs the demo factory, which makes
-# those tokens. FOR DEMONSTRATION ONLY.
-FROM docker.io/library/debian:trixie-slim AS build
+# The demo's devices, from the client's pinned release. FOR DEMONSTRATION ONLY.
+# Three images, each a --target:
+#   linux   the Linux reference application, each device with its key in a
+#           software token (SoftHSM2, standing in for a secure element).
+#           Also runs the demo factory, which makes those tokens
+#   maker   builds and signs the firmware, with this installation's own keys
+#   boards  the reference firmware on emulated boards, in QEMU
+FROM docker.io/library/debian:trixie-slim AS source
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build git ca-certificates python3 python3-jsonschema python3-jinja2 \
     pkg-config libp11-kit-dev libc-ares-dev
 # The pinned release. A test compares recon/ and contract/ with it.
 ARG LEAN_REF=v0.6.0
 RUN git clone -q https://github.com/mmikki/lean-c-iot-client.git /src && cd /src && git checkout -q "$LEAN_REF" \
-    && scripts/fetch.sh && cmake --preset release && cmake --build --preset release --target iotc-ref \
+    && scripts/fetch.sh
+
+FROM source AS build
+RUN cd /src && cmake --preset release && cmake --build --preset release --target iotc-ref \
     && strip build/release/iotc-ref
 
-FROM docker.io/library/debian:trixie-slim
+FROM source AS maker
+RUN apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi \
+    python3-cryptography python3-click python3-intelhex python3-cbor2 python3-yaml && rm -rf /var/lib/apt/lists/*
+# The idle task sleeps until the next tick that has work. Without it, each
+# emulated board keeps one of the computer's cores busy: 102 % against 4 %.
+ENV CFLAGS=-DconfigUSE_TICKLESS_IDLE=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Built here once, so that the first start only links the keys in. The keys of
+# this build are deleted: no installation accepts them.
+RUN cd /src && scripts/firmware.sh && rm build/fw/keys/*.pem \
+    && chown -R 10006:10006 build/fw && install -d -o 10006 -g 10006 /maker /firmware
+COPY maker.py /usr/local/lib/demo/
+USER 10006
+WORKDIR /src
+CMD ["python3", "/usr/local/lib/demo/maker.py"]
+
+FROM docker.io/library/debian:trixie-slim AS boards
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=source /src/LICENSE /usr/local/share/doc/lean-c-iot-client/LICENSE
+# What the client's own tests run the firmware with.
+COPY --from=source /src/scripts/log_decode.py /opt/lean/scripts/
+COPY --from=source /src/pal/include/iotc_log_ids.h /opt/lean/pal/include/
+COPY --from=source /src/tests/firmware/area.py /src/tests/firmware/chip.py /src/tests/firmware/qemu_run.py /opt/lean/tests/firmware/
+COPY run_boards.py name_server.py /usr/local/lib/demo/
+ENV PYTHONPATH=/opt/lean/tests/firmware PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+CMD ["python3", "/usr/local/lib/demo/run_boards.py"]
+
+FROM docker.io/library/debian:trixie-slim AS linux
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libc-ares2 softhsm2 opensc python3 python3-cryptography && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/release/iotc-ref /usr/local/bin/iotc-ref
 COPY --from=build /src/LICENSE /usr/local/share/doc/lean-c-iot-client/LICENSE
 COPY --from=build /src/poc/config-reconciliation /usr/local/share/lean-c-iot-client/poc
 COPY --from=build /src/api/schemas /usr/local/share/lean-c-iot-client/schemas
+COPY --from=build /src/tests/firmware/area.py /usr/local/lib/demo/
 COPY factory.py run_devices.py /usr/local/lib/demo/
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 CMD ["python3", "/usr/local/lib/demo/run_devices.py"]

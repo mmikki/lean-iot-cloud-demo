@@ -18,7 +18,8 @@ device.
 ## Try it
 
 You need Podman (or Docker, not tested yet) and Python 3 on Linux. The
-first start builds two container images, and downloads several more.
+first start builds four container images, and downloads several more. One of
+them holds a compiler and takes 1.7 GB.
 
 ```sh
 ./demo.sh up
@@ -36,7 +37,9 @@ passwords. Every key and password is made new for your installation.
    changes its interval on site. The page shows the drift, and you decide.
 5. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 
-`DEMO-…` devices run the real client. `MODEL-0001` is a small Python model of
+`DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
+emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a
+seed: a real device needs a real source. `MODEL-0001` is a small Python model of
 a device, because the client's reference application takes no local edits.
 
 `./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
@@ -51,6 +54,7 @@ installation of their own.
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
+| [docs/software-updates.md](docs/software-updates.md) | How devices will get new software: agreed, and partly built |
 | [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |
 | [docs/limits.md](docs/limits.md) | What the demo takes, measured |
 | [docs/licences.md](docs/licences.md) | Every component and its licence |

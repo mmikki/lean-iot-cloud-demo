@@ -12,6 +12,7 @@ Each directory under /out is a volume of its own, for one part alone:
   web      its database password
   devices  each device's token, and the platform's CA
   model    the model device's key and certificate (model_device.py)
+  boards   each emulated board's token, and the platform's CA (run_boards.py)
 """
 
 import datetime as dt
@@ -32,7 +33,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 OUT = Path(os.environ.get("DEMO_OUT", "/out"))
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
-OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005, "ca": 0}
+OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
+         "boards": 10007, "ca": 0}
 PEM = ser.Encoding.PEM
 
 
@@ -105,8 +107,27 @@ def device(directory: Path, serial: str, issuer) -> None:
         (home / f).unlink()
 
 
+def board(directory: Path, serial: str, issuer) -> None:
+    """An emulated board's token: its key and certificate as an area of its
+    flash. The key is made here, as QEMU's board has nowhere to make it."""
+    import area     # the client's own, only in the image that runs this
+
+    key, label = ec.generate_private_key(ec.SECP256R1()), "idevid"
+    cert = certificate(serial, key.public_key(), issuer, days=3650)
+    home, pin = directory / serial, secrets.token_hex(8)
+    (home / "state").mkdir(parents=True)
+    write(home / "pin", pin)
+    write(home / "token.area", area.encode(area.TOKEN_MAGIC, [
+        (area.TOKEN_LABEL, serial), (area.TOKEN_PIN, pin),
+        (area.TOKEN_KEY, area.token_object(label, key.private_numbers().private_value.to_bytes(32, "big"))),
+        (area.TOKEN_CERT, area.token_object(label, cert.public_bytes(ser.Encoding.DER)))]))
+
+
 def main() -> None:
     if (OUT / "ca/done").exists():
+        if not (OUT / "boards/platform-ca.der").exists():
+            raise SystemExit("factory: this installation is from before the emulated boards. Its keys and data "
+                             "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
         print("factory: this installation has its keys already")
         return
     for d in OWNER:     # whatever a factory that was stopped half-way left behind
@@ -121,8 +142,9 @@ def main() -> None:
     api_secret = secrets.token_urlsafe(24)
     write(OUT / "db/admin-password", password["admin"])
 
+    # The firmware's network stack looks up no name without a dot, so it has one with.
     key = ec.generate_private_key(ec.SECP256R1())
-    write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=["emqx"]))
+    write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=["emqx", "emqx.internal"]))
     write(OUT / "emqx/manufacturer-ca.pem", maker)
     write(OUT / "emqx/platform-ca.pem", own)
     write(OUT / "emqx/db-password", password["emqx"])
@@ -145,16 +167,21 @@ def main() -> None:
     write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer))
     write(OUT / "model/platform-ca.pem", own)
     write(OUT / "model/serial", model)
-    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": [*serials, model]}))
+    boards = [f"FW-{n:04}" for n in range(1, int(os.environ.get("DEMO_BOARDS", "3")) + 1)]
+    everyone = [*serials, *boards, model]
+    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": everyone}))
     for serial in serials:
         device(OUT / "devices", serial, manufacturer)
-    write(OUT / "devices/platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
+    for serial in boards:
+        board(OUT / "boards", serial, manufacturer)
+    for d in ("devices", "boards"):
+        write(OUT / d / "platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
 
     for d, uid in OWNER.items():
         for f in ((OUT / d), *(OUT / d).rglob("*")):
             os.chown(f, uid, uid)
     write(OUT / "ca/done", "")
-    print(f"factory: made two CAs, {len(serials) + 1} devices and new passwords")
+    print(f"factory: made two CAs, {len(everyone)} devices and new passwords")
 
 
 if __name__ == "__main__":

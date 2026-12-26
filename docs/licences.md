@@ -14,6 +14,8 @@ section 2, says what to watch for.
 | lean-c-iot-client, and the parts it links | 0.6.0 | Apache 2.0. Its own repository lists the parts |
 | SoftHSM2 | Debian's | BSD-2-Clause |
 | OpenSC | Debian's | LGPL 2.1 or later |
+| QEMU, which runs the emulated boards | Debian's | GPL 2.0 |
+| GCC for Arm and newlib, which build the firmware | Debian's | GPL 3.0 with the runtime exception; newlib's own, permissive |
 | Debian, the base of the images | | Many; in each image under `/usr/share/doc` |
 | Playwright, for a test only | 1.49.0 | Apache 2.0 |
 

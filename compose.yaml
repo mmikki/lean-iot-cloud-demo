@@ -10,6 +10,7 @@ name: lean-iot-cloud-demo
 x-hosts: &hosts
   - "db:${DEMO_NET:-10.213.77}.10"
   - "emqx:${DEMO_NET:-10.213.77}.11"
+  - "emqx.internal:${DEMO_NET:-10.213.77}.11"      # the boards': their network stack wants a dot
   - "web:${DEMO_NET:-10.213.77}.12"
 
 x-back-end: &back-end
@@ -22,14 +23,14 @@ x-back-end: &back-end
   extra_hosts: *hosts
 
 services:
-  # factory and setup end when they are done; ./demo.sh up runs them in order.
+  # factory, maker and setup end when they are done; ./demo.sh up runs them in order.
   factory:          # once: every key, certificate and password
     profiles: [once]
     image: localhost/lean-iot-cloud-demo-device:dev
-    build: device
+    build: { context: device, target: linux }
     command: [python3, /usr/local/lib/demo/factory.py]
     network_mode: none
-    environment: { DEMO_DEVICES: "${DEMO_DEVICES:-3}" }
+    environment: { DEMO_DEVICES: "${DEMO_DEVICES:-3}", DEMO_BOARDS: "${DEMO_BOARDS:-3}" }
     volumes:
       - ca:/out/ca
       - db-secrets:/out/db
@@ -39,6 +40,16 @@ services:
       - web-secrets:/out/web
       - devices:/out/devices
       - model-secrets:/out/model
+      - boards:/out/boards
+
+  maker:            # once: the signing keys, and the firmware they sign
+    profiles: [once]
+    image: localhost/lean-iot-cloud-demo-maker:dev
+    build: { context: device, target: maker }
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    volumes: [maker:/maker, firmware:/firmware]
 
   db:
     image: docker.io/library/postgres:18
@@ -119,6 +130,21 @@ services:
     depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped
 
+  boards:           # the client's firmware on emulated boards, with its boot loader
+    image: localhost/lean-iot-cloud-demo-boards:dev
+    build: { context: device, target: boards }
+    user: "10007"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    sysctls: { net.ipv4.ip_unprivileged_port_start: "53" }      # its name server (name_server.py)
+    tmpfs: [/tmp]
+    volumes: [boards:/boards, firmware:/firmware:ro]
+    networks: [inside]
+    extra_hosts: *hosts
+    depends_on: { emqx: { condition: service_healthy } }
+    restart: unless-stopped
+
 networks:
   inside:
     internal: true                  # no way out to the internet
@@ -135,5 +161,8 @@ volumes:
   web-secrets:
   devices:
   model-secrets:
+  boards:
+  maker:
+  firmware:
   db-data:
   emqx-data:

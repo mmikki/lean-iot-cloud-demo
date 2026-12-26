@@ -30,7 +30,7 @@ as the first two.
 | EMQX, one node | A broker cluster, high availability |
 | PostgreSQL, for the platform's data and the demo's telemetry | A real analytics platform (production.md says where one connects) |
 | A back end in Python, with simple web pages | A separate front-end application |
-| Simulated devices: the client's Linux reference application | Real hardware; the firmware in QEMU comes later |
+| Simulated devices: the client's Linux reference application, and its firmware in QEMU | Real hardware |
 | Two operator roles, made at the first start | User management, single sign-on, several customers |
 | One computer, with containers | Kubernetes, cloud deployment |
 
@@ -43,7 +43,7 @@ Each step ends with something that can be shown.
 | **1. One thin path** | A device registers and is held. An operator releases it. Its telemetry appears, and a command gets its reply |
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
-| **4. Later, each when wanted** | Software updates, the firmware in QEMU, an example of telemetry leaving for an analytics platform, AWS IoT Core |
+| **4. Later, each when wanted** | The firmware in QEMU (built), software updates ([the plan](software-updates.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.

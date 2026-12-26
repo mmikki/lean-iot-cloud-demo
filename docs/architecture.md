@@ -21,7 +21,12 @@ flowchart LR
     O["Operator, releaser"]
 
     F -. "identity" .-> D
+    M["Maker<br/>signing keys, firmware"]
+    E["Emulated boards<br/>the client's firmware"]
+    F -. "identity" .-> E
+    M -. "boot loader,<br/>first version" .-> E
     D <-- "mutual TLS" --> B
+    E <-- "mutual TLS" --> B
     B <-- "own listener, own CA" --> W
     B -- "reads access rules" --> DB
     W <--> DB
@@ -39,6 +44,8 @@ flowchart LR
 | **Web** | The API and the pages. Writes requests to the database | Talks to the broker, or holds its credentials |
 | **PostgreSQL** | The one place where the state is kept | |
 | **Demo factory** | Runs once, makes the CAs and certificates | Runs again by itself |
+| **Maker** | Runs once, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
+| **Emulated boards** | The client's firmware on FreeRTOS, in QEMU, started by its boot loader | Has a real source of random numbers: QEMU's board has none, so it gets a seed at each start |
 
 Web and worker are the same Python project, but separate processes with
 separate database users. Somebody who breaks into the web part, which is
@@ -63,6 +70,7 @@ what that means for production.
 | A-11 | One device is a Python model, `MODEL-0001` | It takes local edits, so drift and conflicts can be seen. It is the client's proof of concept's device, and says that it is a model | Showing only what the reference application does |
 | A-12 | The worker waits for the database and connects again by itself. The broker keeps what it hasn't acknowledged | Podman starts no container while one it depends on is stopped, so the worker stayed dead after the database came back | Ending, and leaving the restart to the container engine |
 | A-13 | The database, the broker and the web part have fixed addresses, listed in every part's hosts file, and fixed hardware addresses. With Podman, the parts' network has no name server | A name lookup nobody answers takes 20 seconds, which no other timeout covers. Podman 4.9, as in Ubuntu 24.04, leaves lookups unanswered after a part starts or stops, and one part after another stood still. With a new hardware address at each start, the others went on sending to the old one for up to 45 seconds | Shorter lookups in our own code, which leaves out EMQX, and doesn't help when no answer comes for longer |
+| A-14 | The emulated boards have a name server of their own, which knows the same list | The firmware has no hosts file. It also looks up no name without a dot, so the broker is `emqx.internal` too | An address in place of the name, which the certificate would have to hold |
 
 ## 3. A device's first connection
 

@@ -197,7 +197,7 @@ paths:
     post:
       tags: [updates]
       operationId: orderMaintenance
-      summary: Update its software, or restart it
+      summary: Restart it. An update is a rollout, also of one device
       description: |
         Needs `maintain`. It reaches a held device too, and one that isn't
         connected once it is back, until the order expires. A device has one
@@ -211,12 +211,7 @@ paths:
               required: [op]
               additionalProperties: false
               properties:
-                op: { enum: [update, restart] }
-                version: { type: string, pattern: '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$', description: 'With `update`, and only with it' }
-                no_way_back:
-                  type: boolean
-                  default: false
-                  description: 'Must be true for a version that shuts the device''s present one out. **That can''t be undone**'
+                op: { enum: [restart] }
                 expires_in_s: { type: integer, minimum: 1, maximum: 604800, default: 3600 }
       responses:
         '202': { description: 'Waiting for the worker', content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
@@ -306,6 +301,73 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '404': { $ref: '#/components/responses/Error' }
+
+  /rollouts:
+    get:
+      tags: [updates]
+      operationId: listRollouts
+      summary: Updates of one or more devices, the newest first
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { description: Rollouts, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Rollout' } } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [updates]
+      operationId: startRollout
+      summary: Update devices, a few of them first
+      description: |
+        Needs `maintain`. The rest follow once each of the first says that it
+        has installed the version. Anything else, silence too, stops the
+        rollout until somebody continues or ends it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, devices]
+              additionalProperties: false
+              properties:
+                version: { type: string, pattern: '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$' }
+                devices: { type: array, minItems: 1, maxItems: 200, uniqueItems: true, items: { $ref: '#/components/schemas/Serial' }, description: 'In this order' }
+                first: { type: integer, minimum: 1, maximum: 200, default: 1, description: How many go before the rest }
+                at_once: { type: integer, minimum: 1, maximum: 100, default: 10, description: How many are under way at a time }
+                no_way_back:
+                  type: boolean
+                  default: false
+                  description: 'Must be true for a version that shuts a device''s present one out. **That can''t be undone**'
+                expires_in_s: { type: integer, minimum: 1, maximum: 604800, default: 3600, description: 'How long a device''s order waits for it to be connected' }
+      responses:
+        '202': &rollout { description: 'The rollout, before the worker has gone on with it', content: { application/json: { schema: { $ref: '#/components/schemas/Rollout' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /rollouts/{id}/continue:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      tags: [updates]
+      operationId: continueRollout
+      summary: Go on with a stopped one, without the devices that stopped it
+      responses: &decided
+        '202': *rollout
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /rollouts/{id}/end:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      tags: [updates]
+      operationId: endRollout
+      summary: No more devices. One that has its order already can't be called back
+      responses: *decided
 
   /releases:
     get:
@@ -413,7 +475,7 @@ components:
         expires_at: { $ref: '#/components/schemas/Time' }
     Device:
       type: object
-      required: [serial, expected, access, access_reason, access_at, online, seen_at, version, alarms]
+      required: [serial, expected, access, access_reason, access_at, online, seen_at, version, model, alarms]
       properties:
         serial: { $ref: '#/components/schemas/Serial' }
         expected: { type: boolean, description: 'false: the factory never told us of it' }
@@ -423,6 +485,7 @@ components:
         online: { type: boolean }
         seen_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
         version: { type: [string, 'null'], description: 'Of its software, as its newest registration says: untrusted' }
+        model: { type: [string, 'null'], description: 'As its newest registration says: untrusted' }
         alarms: { type: integer, description: How many are open }
     DeviceDetail:
       allOf:
@@ -486,23 +549,49 @@ components:
         attempts: { type: integer }
         answer: { type: [object, 'null'], description: 'As the device sent it: untrusted' }
         answered_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+    Rollout:
+      type: object
+      required: [id, version, no_way_back, first, at_once, created_by, created_at, run_by, state, why, finished_at, devices]
+      properties:
+        id: { type: integer }
+        version: { type: string }
+        no_way_back: { type: boolean }
+        first: { type: integer }
+        at_once: { type: integer }
+        created_by: { type: string }
+        created_at: { $ref: '#/components/schemas/Time' }
+        run_by: { type: string, description: 'In whose name it goes on: who continued it last' }
+        state: { enum: [first, rest, stopped, ended, done] }
+        why: { type: [string, 'null'], description: Why it stopped or ended }
+        finished_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        devices:
+          type: array
+          items:
+            type: object
+            required: [serial, passed, order]
+            properties:
+              serial: { $ref: '#/components/schemas/Serial' }
+              passed: { type: boolean, description: 'It went wrong, and somebody continued without it' }
+              order: { description: 'Its last order''s state. Null: not ordered yet, or it has the version already', oneOf: [{ $ref: '#/components/schemas/OrderState' }, { type: 'null' }] }
+    OrderState:
+      enum: [waiting, sent, taken, trial, installed, done, went_back, refused, failed, expired, no_word, cancelled]
+      description: |
+        `taken`: the device reads it. `trial`: it runs the new version,
+        which isn't confirmed yet. `done`: restarted. `expired`: never
+        sent. `no_word`: sent, and nothing heard in time. `cancelled`:
+        never sent, as its rollout stopped.
     Order:
       type: object
-      required: [id, kind, version, no_way_back, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, again_for]
+      required: [id, kind, version, rollout, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, again_for]
       properties:
         id: { type: string, format: uuid }
         kind: { enum: [update, restart] }
         version: { type: [string, 'null'] }
-        no_way_back: { type: boolean }
+        rollout: { type: [integer, 'null'], description: The one that an update belongs to }
         created_by: { type: string }
         created_at: { $ref: '#/components/schemas/Time' }
         expires_at: { $ref: '#/components/schemas/Time' }
-        state:
-          enum: [waiting, sent, taken, trial, installed, done, went_back, refused, failed, expired, no_word]
-          description: |
-            `taken`: the device reads it. `trial`: it runs the new version,
-            which isn't confirmed yet. `done`: restarted. `expired`: never
-            sent. `no_word`: sent, and nothing heard in time.
+        state: { $ref: '#/components/schemas/OrderState' }
         attempts: { type: integer }
         sent_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
         finished_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
@@ -542,7 +631,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, update_failed, restart_failed] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, rollout_stopped, update_failed, restart_failed] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

@@ -47,9 +47,7 @@ def test_bad_input_is_refused(cloud):
     assert o("POST", ONE + "/config/telemetry/resolve", {"how": "replace", "reported": [0, 0]})[0] == 422
     m = cloud.maintainer
     assert m("POST", ONE + "/orders", {"op": "update"})[0] == 422
-    assert m("POST", ONE + "/orders", {"op": "restart", "version": "1.1.0"})[0] == 422
-    assert m("POST", ONE + "/orders", {"op": "update", "version": "../1.1.0"})[0] == 422
-    assert m("POST", ONE + "/orders", {"op": "update", "version": "9.9.9"})[0] == 409
+    assert m("POST", "/rollouts", {"version": "../1.1.0", "devices": ["DEMO-0003"]})[0] == 422
     assert m("POST", "/devices/NO-SUCH/orders", {"op": "restart"})[0] == 404
     assert o("GET", "/devices/NO-SUCH")[0] == 404 and o("GET", "/requests/999999")[0] == 404
     assert o("POST", "/devices/NO-SUCH/commands", {"do": "ping"})[0] == 404

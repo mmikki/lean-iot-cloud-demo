@@ -1,7 +1,6 @@
 # Software updates
 
-Status: **agreed by the owner on 2026-12-26** (section 10). Steps a to c are
-built: the emulated devices, releases, and the update of one device. Rollouts are a plan.
+Status: **agreed by the owner on 2026-12-26** (section 10), and built.
 
 > **For demonstration only,** as everything here: [production.md](production.md).
 
@@ -11,7 +10,7 @@ An integrator sees a device get new software from this cloud, prove that it
 works, and come back by itself when it doesn't. The device's side is
 finished and tested in the client. This is the cloud's side, which its
 [cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/main/docs/cloud-guide.md)
-describes in section 7 and the demo doesn't do yet.
+describes in section 7.
 
 Three things shall be easy to see:
 
@@ -122,8 +121,13 @@ stateDiagram-v2
 - **Silence isn't success.** A device that doesn't answer in time stops the
   rollout as one that went back does.
 - **Stopping means that no new orders are sent.** One that a device has
-  already taken can't be called back, and the page says how many there are.
-- **Stopping raises an alarm,** and the alarm names the device and its result.
+  already been sent can't be called back, and the page shows which those are. Orders
+  still waiting for their device are taken back.
+- **Stopping raises an alarm,** on the device that caused it, with its result.
+- **Continuing leaves the failed devices as they are,** and goes on with the others.
+- **It runs in somebody's name:** whoever ordered it, or continued it last. If they lose
+  the right, it stops at the next order.
+- **A device that already runs the version, or a newer one, is passed by.**
 
 ### One device's order
 
@@ -132,6 +136,7 @@ stateDiagram-v2
     [*] --> waiting
     waiting --> sent: connected, and registration answered
     waiting --> expired: too late, never sent
+    waiting --> cancelled: its rollout stopped
     sent --> taken: it asks for the first piece
     taken --> trial: it runs the new version
     trial --> installed: confirmed
@@ -213,8 +218,8 @@ they belong in object storage, and large images go over HTTPS.
 
 | Where | What |
 |---|---|
-| Database | Tables `release`, `release_file` and `maintenance_order`; `rollout` in step d. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
-| API | `GET /releases`; `GET` and `POST /devices/{serial}/orders`, for one update or a restart. In step d `GET` and `POST /rollouts`, `POST /rollouts/{id}/continue` and `/end`, and `orders` then takes only a restart |
+| Database | Tables `release`, `release_file`, `maintenance_order`, `rollout`, `rollout_device` and `rollout_decision`. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
+| API | `GET /releases`; `GET` and `POST /rollouts`, `POST /rollouts/{id}/continue` and `/end`; `GET` and `POST /devices/{serial}/orders`, which lists both kinds and takes only a restart |
 | Page | Releases and rollouts, and each device's version and last update |
 | Commands | `./demo.sh release 1.1.0`, and with `--broken` one that doesn't start, to show the way back |
 | Documents | Requirements, architecture, data model, duties, licences (QEMU is GPL) and production |
@@ -232,7 +237,7 @@ hostile content, and each right.
 | **a, done** | The emulated devices register, are released, and send telemetry |
 | **b, done** | Releases are made, signed, published and listed |
 | **c, done** | One device is updated, and one goes back. Restarts |
-| **d** | Rollouts with a first group, on the page too. The documents for production |
+| **d, done** | Rollouts with a first group, on the page too. The documents for production |
 
 **Found in step a:**
 

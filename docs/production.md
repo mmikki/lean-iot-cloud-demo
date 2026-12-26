@@ -115,7 +115,21 @@ instead of every minute removes 80% of the telemetry messages. The interval
 is part of the device's configuration, so it can be changed after delivery.
 Several readings in one message, and short retention for raw data, help too.
 
-## 6. Missing on purpose
+## 6. Software updates
+
+An update can stop every device at once, so this part needs the most care.
+
+| In the demo | For production |
+|---|---|
+| Both signing keys are in one container on this computer | **In an HSM, apart from each other,** with signing that takes two people and leaves a record. Whoever has a key can write software for every device |
+| A few first, stopped by anything but success | **Keep,** with more waves, such as 1, 10, 100, then the rest. Wait days between them: some faults show only later |
+| A device's own word that it is installed | Also look at what it does afterwards: restarts, errors, telemetry that stops |
+| The firmware is in PostgreSQL, given out over MQTT by the piece | Object storage. HTTPS for large images |
+| Devices chosen by hand, at any time | Groups, and time windows that suit the devices' users |
+| One line of versions, one model | A line for each model or hardware revision |
+| One person orders and continues a rollout | Two for a security fix that shuts the older versions out: it can't be undone |
+
+## 7. Missing on purpose
 
 High availability, backups and recovery, monitoring of the platform itself,
 single sign-on, several customers, rate limits for each device, secrets

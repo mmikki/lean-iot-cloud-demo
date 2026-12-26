@@ -84,16 +84,17 @@ class Orders:
             ("installed",) if state == "went_back" else ())
         row = self.db.execute(
             "UPDATE platform.maintenance_order SET state = %s, finished_at = CASE WHEN %s THEN NULL ELSE now() END "
-            "WHERE id = %s AND serial = %s AND kind = %s AND state <> %s AND state = ANY(%s) RETURNING version, again_for",
+            "WHERE id = %s AND serial = %s AND kind = %s AND state <> %s AND state = ANY(%s) RETURNING version, again_for, "
+            "(SELECT r.state IN ('first', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
             (state, state in OPEN, ident, serial, kind, state, list(before))).fetchone()
         if row is None:
             return
-        version, again_for = row
+        version, again_for, rolling = row
         self.audit(self.db, "worker", f"{kind}_{state}", serial, order=ident.hex,
                    **({"version": version} if version else {}))
-        if state == "failed" and again_for is None and self._once_more(ident):
+        if state == "failed" and again_for is None and rolling and self._once_more(ident):
             return
-        if state in WHY:
+        if state in WHY and not rolling:        # a rollout that goes on is stopped by it, with an alarm of its own
             twice = ", twice" if state == "failed" and again_for else ""
             self.alarm(self.db, serial, "update_failed", f"{version}: {WHY[state]}{twice}")
 
@@ -101,9 +102,9 @@ class Orders:
         try:
             with self.db.transaction():
                 return self.db.execute(
-                    "INSERT INTO platform.maintenance_order (kind, serial, version, no_way_back, "
+                    "INSERT INTO platform.maintenance_order (kind, serial, version, no_way_back, rollout, "
                     "created_by, expires_at, again_for) "
-                    "SELECT kind, serial, version, no_way_back, created_by, now() + (expires_at - created_at), id "
+                    "SELECT kind, serial, version, no_way_back, rollout, created_by, now() + (expires_at - created_at), id "
                     "FROM platform.maintenance_order WHERE id = %s ON CONFLICT DO NOTHING", (ident,)).rowcount == 1
         except (psycopg.errors.InsufficientPrivilege, psycopg.errors.CheckViolation):
             return False        # whoever ordered it may no longer do so
@@ -116,20 +117,23 @@ class Orders:
         with self.db.transaction():
             self.db.execute("UPDATE platform.maintenance_order SET state = 'expired', finished_at = now() "
                             "WHERE state = 'waiting' AND expires_at <= now()")
-            for ident, serial, kind, version in self.db.execute(
+            for ident, serial, kind, version, rolling in self.db.execute(
                     "UPDATE platform.maintenance_order SET state = 'no_word', finished_at = now() "
                     "WHERE state IN ('sent', 'taken', 'trial') AND sent_at < now() - make_interval(secs => "
-                    "CASE kind WHEN 'update' THEN %s ELSE %s END) RETURNING id, serial, kind, version",
+                    "CASE kind WHEN 'update' THEN %s ELSE %s END) RETURNING id, serial, kind, version, "
+                    "(SELECT r.state IN ('first', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
                     (LIMIT_S["update"], LIMIT_S["restart"])).fetchall():
                 self.audit(self.db, "worker", f"{kind}_no_word", serial, order=ident.hex)
-                self.alarm(self.db, serial, f"{kind}_failed", f"{version or 'restart'}: {WHY['no_word']}")
+                if not rolling:
+                    self.alarm(self.db, serial, f"{kind}_failed", f"{version or 'restart'}: {WHY['no_word']}")
             rows = self.db.execute(
                 "UPDATE platform.maintenance_order o SET state = 'sent', attempts = attempts + 1, "
                 "sent_at = coalesce(sent_at, now()), next_try_at = now() + make_interval(secs => %s) "
                 "FROM platform.device d JOIN platform.registration r ON r.id = d.registration, platform.operator p "
                 "WHERE d.serial = o.serial AND p.name = o.created_by AND p.can_maintain AND o.state IN ('waiting', 'sent') "
                 "AND o.next_try_at <= now() AND o.expires_at > now() AND d.online AND d.access <> 'blocked' "
-                "AND r.answer IN ('stored', 'hold') "
+                "AND r.answer IN ('stored', 'hold') AND (o.rollout IS NULL OR EXISTS (SELECT 1 FROM platform.rollout x "
+                "WHERE x.id = o.rollout AND x.state IN ('first', 'rest'))) "
                 "RETURNING o.id, o.kind, o.serial, o.version, extract(epoch FROM o.expires_at - now())",
                 (ORDER_RETRY_S,)).fetchall()
         return [(f"c2d/{serial}/maint", json.dumps({"op": kind, "id": ident.hex} | ({"version": version} if version else {}),

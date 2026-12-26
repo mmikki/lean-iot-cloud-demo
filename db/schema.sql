@@ -110,6 +110,10 @@ BEGIN
         asks := NEW.requested_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
         allowed := CASE WHEN NEW.kind IN ('release', 'block', 'unblock') THEN who.can_release ELSE who.can_operate END;
+    ELSIF TG_TABLE_NAME = 'rollout_decision' THEN
+        asks := NEW.decided_by;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := who.can_maintain;
     ELSE
         asks := NEW.created_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
@@ -230,27 +234,68 @@ CREATE TRIGGER in_audit AFTER INSERT ON platform.release
 
 -- --- Maintenance: updates and restarts -------------------------------------------------
 
+-- An update of one or more devices, `first` of them before the rest (demo/rollout.py).
+CREATE TABLE platform.rollout (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    version     platform.version NOT NULL REFERENCES platform.release,
+    no_way_back boolean NOT NULL DEFAULT false,     -- whoever ordered it knows that it shuts the older ones out
+    first       integer NOT NULL CHECK (first > 0),
+    at_once     integer NOT NULL CHECK (at_once > 0),
+    order_lasts interval NOT NULL,                  -- how long each device's order waits to be sent
+    created_by  text NOT NULL REFERENCES platform.operator,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    run_by      text NOT NULL REFERENCES platform.operator,     -- in whose name it goes on: who continued it last
+    state       text NOT NULL DEFAULT 'first' CHECK (state IN ('first', 'rest', 'stopped', 'ended', 'done')),
+    why         text,
+    finished_at timestamptz,
+    CHECK (run_by = created_by OR state <> 'first'),
+    CHECK ((finished_at IS NULL) = (state IN ('first', 'rest', 'stopped')))
+);
+CREATE TABLE platform.rollout_device (
+    rollout  bigint NOT NULL REFERENCES platform.rollout ON DELETE CASCADE,
+    serial   platform.serial NOT NULL REFERENCES platform.device,
+    position integer NOT NULL,
+    passed   boolean NOT NULL DEFAULT false,        -- it went wrong, and somebody chose to go on without it
+    PRIMARY KEY (rollout, serial),
+    UNIQUE (rollout, position)
+);
+CREATE TABLE platform.rollout_decision (            -- asked for by the web part, done by the worker
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    rollout    bigint NOT NULL REFERENCES platform.rollout ON DELETE CASCADE,
+    decision   text NOT NULL CHECK (decision IN ('continue', 'end')),
+    decided_by text NOT NULL REFERENCES platform.operator,
+    decided_at timestamptz NOT NULL DEFAULT now(),
+    applied    boolean NOT NULL DEFAULT false
+);
+CREATE TRIGGER authority BEFORE INSERT ON platform.rollout
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+CREATE TRIGGER authority BEFORE INSERT ON platform.rollout_decision
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+
 CREATE TABLE platform.maintenance_order (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     kind        text NOT NULL CHECK (kind IN ('update', 'restart')),
     serial      platform.serial NOT NULL REFERENCES platform.device,
     version     platform.version REFERENCES platform.release,
-    no_way_back boolean NOT NULL DEFAULT false,     -- whoever ordered it knows that it shuts the older ones out
+    no_way_back boolean NOT NULL DEFAULT false,
+    rollout     bigint REFERENCES platform.rollout ON DELETE CASCADE,
     created_by  text NOT NULL REFERENCES platform.operator,
     created_at  timestamptz NOT NULL DEFAULT now(),
     expires_at  timestamptz NOT NULL,               -- not sent after this
     state       text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sent', 'taken', 'trial',
-                    'installed', 'done', 'went_back', 'refused', 'failed', 'expired', 'no_word')),
+                    'installed', 'done', 'went_back', 'refused', 'failed', 'expired', 'no_word', 'cancelled')),
     attempts    integer NOT NULL DEFAULT 0,
     next_try_at timestamptz NOT NULL DEFAULT now(),
     sent_at     timestamptz,                        -- the first time
     finished_at timestamptz,
     again_for   uuid REFERENCES platform.maintenance_order ON DELETE SET NULL,  -- the failed one that this repeats
     CHECK ((kind = 'update') = (version IS NOT NULL)),
+    CHECK ((kind = 'update') = (rollout IS NOT NULL)),      -- no update without one
     CHECK (expires_at > created_at),
     CHECK ((finished_at IS NULL) = (state IN ('waiting', 'sent', 'taken', 'trial')))
 );
 CREATE UNIQUE INDEX one_open_order ON platform.maintenance_order (serial) WHERE state IN ('waiting', 'sent', 'taken', 'trial');
+CREATE INDEX order_of_rollout ON platform.maintenance_order (rollout, serial, created_at);
 CREATE TRIGGER authority BEFORE INSERT ON platform.maintenance_order
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
 
@@ -376,13 +421,20 @@ GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_
 GRANT DELETE ON platform.registration, platform.presence, platform.command, platform.alarm TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
-GRANT INSERT (kind, serial, version, no_way_back, created_by, expires_at, again_for), DELETE,
+GRANT UPDATE (state, why, run_by, finished_at), DELETE ON platform.rollout TO demo_worker;
+GRANT UPDATE (passed) ON platform.rollout_device TO demo_worker;
+GRANT UPDATE (applied) ON platform.rollout_decision TO demo_worker;
+GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_at, again_for), DELETE,
     UPDATE (state, attempts, next_try_at, sent_at, finished_at) ON platform.maintenance_order TO demo_worker;
 GRANT INSERT, DELETE ON telemetry.reading TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
 GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;
-GRANT INSERT (kind, serial, version, no_way_back, created_by, expires_at) ON platform.maintenance_order TO demo_web;
+-- Restarts only: an update is a rollout, and its orders are the worker's.
+GRANT INSERT (kind, serial, created_by, expires_at) ON platform.maintenance_order TO demo_web;
+GRANT INSERT (version, no_way_back, first, at_once, order_lasts, created_by, run_by) ON platform.rollout TO demo_web;
+GRANT INSERT (rollout, serial, position) ON platform.rollout_device TO demo_web;
+GRANT INSERT (rollout, decision, decided_by) ON platform.rollout_decision TO demo_web;
 GRANT INSERT, DELETE ON platform.session TO demo_web;
 GRANT INSERT ON platform.audit TO demo_web;
 GRANT UPDATE (closed_at, closed_by) ON platform.alarm TO demo_web;

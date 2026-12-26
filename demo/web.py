@@ -80,15 +80,25 @@ class Resolve(Body):
 
 
 class NewOrder(Body):
-    op: Literal["update", "restart"]
-    version: str | None = Field(None, pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+    op: Literal["restart"]
+    expires_in_s: int = Field(3600, ge=1, le=604800)
+
+
+SerialText = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")]
+
+
+class NewRollout(Body):
+    version: str = Field(pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+    devices: Annotated[list[SerialText], Field(min_length=1, max_length=200)]
+    first: int = Field(1, ge=1, le=200)
+    at_once: int = Field(10, ge=1, le=100)
     no_way_back: bool = False
     expires_in_s: int = Field(3600, ge=1, le=604800)
 
     @model_validator(mode="after")
-    def _version(self):
-        if (self.op == "update") != (self.version is not None):
-            raise ValueError("a version goes with update, and only with it")
+    def _once_each(self):
+        if len(set(self.devices)) != len(self.devices):
+            raise ValueError("a device is there twice")
         return self
 
 
@@ -198,11 +208,17 @@ def get_request(db, ident: int) -> dict:
 
 DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, "
           "(SELECT left(r.body->'app'->>'version', 32) FROM platform.registration r WHERE r.id = d.registration) AS version, "
+          "(SELECT left(r.body->'platform'->>'model', 64) FROM platform.registration r WHERE r.id = d.registration) AS model, "
           "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
           "FROM platform.device d ")
 COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
-ORDER = ("id, kind, version, no_way_back, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, "
+ORDER = ("id, kind, version, rollout, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, "
          "again_for")
+ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, r.created_by, r.created_at, r.run_by, r.state, r.why, "
+           "r.finished_at, (SELECT json_agg(json_build_object('serial', p.serial, 'passed', p.passed, 'order', "
+           "(SELECT o.state FROM platform.maintenance_order o WHERE o.rollout = r.id AND o.serial = p.serial "
+           "ORDER BY o.created_at DESC LIMIT 1)) ORDER BY p.position) FROM platform.rollout_device p WHERE p.rollout = r.id) "
+           "AS devices FROM platform.rollout r ")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -328,21 +344,62 @@ def app() -> FastAPI:
         may(who, "maintain")
         with database() as db:
             the_device(db, serial)
-            if body.version is not None:
-                fits(db, serial, body.version)
             try:
-                row = db.execute("INSERT INTO platform.maintenance_order (kind, serial, version, no_way_back, created_by, "
-                                 "expires_at) VALUES (%s, %s, %s, %s, %s, now() + make_interval(secs => %s)) "
-                                 f"RETURNING {ORDER}", (body.op, serial, body.version, body.no_way_back, who["name"],
-                                                        body.expires_in_s)).fetchone()
+                row = db.execute("INSERT INTO platform.maintenance_order (kind, serial, created_by, expires_at) "
+                                 f"VALUES (%s, %s, %s, now() + make_interval(secs => %s)) RETURNING {ORDER}",
+                                 (body.op, serial, who["name"], body.expires_in_s)).fetchone()
             except psycopg.errors.UniqueViolation:
                 raise HTTPException(409, "The device has an order already. Wait until that is over") from None
-            except psycopg.errors.CheckViolation as e:
-                raise HTTPException(409, f"Refused: {e.diag.message_primary}") from None
             db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
-                       (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex} | (
-                           {"version": body.version, "no_way_back": body.no_way_back} if body.version else {}))))
+                       (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex})))
             return row
+
+    @api.get(f"{v}/rollouts")
+    def list_rollouts(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(ROLLOUT + "ORDER BY r.id DESC LIMIT %s", (limit,)).fetchall()
+
+    @api.post(f"{v}/rollouts", status_code=202)
+    def roll_out(who: Who, body: NewRollout) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            for serial in body.devices:
+                the_device(db, serial)
+                fits(db, serial, body.version)
+                shuts_out = db.execute("SELECT platform.shuts_out(%s, %s) AS so", (serial, body.version)).fetchone()["so"]
+                if shuts_out and not body.no_way_back:
+                    raise HTTPException(409, f"{body.version} shuts the version of {serial} out for good: there is no way back. "
+                                             "Say that you mean it")
+            ident = db.execute("INSERT INTO platform.rollout (version, no_way_back, first, at_once, order_lasts, "
+                               "created_by, run_by) VALUES (%s, %s, %s, %s, make_interval(secs => %s), %s, %s) RETURNING id",
+                               (body.version, body.no_way_back, body.first, body.at_once, body.expires_in_s, who["name"],
+                                who["name"])).fetchone()["id"]
+            for n, serial in enumerate(body.devices):
+                db.execute("INSERT INTO platform.rollout_device (rollout, serial, position) VALUES (%s, %s, %s)",
+                           (ident, serial, n))
+            db.execute("INSERT INTO platform.audit (actor, action, detail) VALUES (%s, 'rollout_ordered', %s)",
+                       (who["name"], Jsonb({"rollout": ident, **body.model_dump()})))
+            return db.execute(ROLLOUT + "WHERE r.id = %s", (ident,)).fetchone()
+
+    def decide(who: dict, ident: int, decision: str) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            row = db.execute(ROLLOUT + "WHERE r.id = %s", (ident,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "No such rollout")
+            if row["state"] not in (("stopped",) if decision == "continue" else ("first", "rest", "stopped")):
+                raise HTTPException(409, "It hasn't stopped" if decision == "continue" else "It is over already")
+            db.execute("INSERT INTO platform.rollout_decision (rollout, decision, decided_by) VALUES (%s, %s, %s)",
+                       (ident, decision, who["name"]))
+            return row
+
+    @api.post(f"{v}/rollouts/{{ident}}/continue", status_code=202)
+    def continue_rollout(who: Who, ident: Ident) -> dict:
+        return decide(who, ident, "continue")
+
+    @api.post(f"{v}/rollouts/{{ident}}/end", status_code=202)
+    def end_rollout(who: Who, ident: Ident) -> dict:
+        return decide(who, ident, "end")
 
     @api.get(f"{v}/devices/{{serial}}/config")
     def get_config(who: Who, serial: Serial) -> list[dict]:
@@ -459,9 +516,9 @@ def fits(db, serial: str, version: str) -> None:
                         "FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
                         "WHERE d.serial = %s", (serial,)).fetchone()
     if device is None or device["model"] != release["model"]:
-        raise HTTPException(409, f"This release is for {release['model']}, and the device hasn't said that it is one")
+        raise HTTPException(409, f"This release is for {release['model']}, and {serial} hasn't said that it is one")
     if VERSION.fullmatch(device["version"] or "") and number(version) <= number(device["version"]):
-        raise HTTPException(409, f"The device runs {device['version']}, and takes only a newer one")
+        raise HTTPException(409, f"{serial} runs {device['version']}, and takes only a newer one")
 
 
 def content(db, domain: str, schema: int | None, hash_: bytes | None) -> bytes | None:

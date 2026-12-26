@@ -40,7 +40,7 @@ flowchart LR
 | Part | Does | Never |
 |---|---|---|
 | **EMQX** | Checks certificates, and each publish and subscription against the rules | Decides who is released |
-| **Worker** | Everything that talks to devices: stores what they send, then answers. Orders updates, and gives out the firmware by the piece | Serves web pages |
+| **Worker** | Everything that talks to devices: stores what they send, then answers. Orders updates, a few devices first, and gives out the firmware by the piece | Serves web pages |
 | **Web** | The API and the pages. Writes requests to the database | Talks to the broker, or holds its credentials |
 | **PostgreSQL** | The one place where the state is kept | |
 | **Demo factory** | Runs once, makes the CAs and certificates | Runs again by itself |

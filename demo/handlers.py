@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from . import config_store
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
 from .maintenance import Orders, piece
+from .rollout import Rollouts
 from .telemetry import TelemetrySink, readings
 
 # What a device gets when it is released for the first time: its telemetry
@@ -68,7 +69,7 @@ def audit(db: Connection, actor: str, action: str, serial: str | None, **detail)
 class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
-        self.orders = Orders(db, alarm, audit)
+        self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
 
@@ -286,6 +287,7 @@ class Handlers:
                 for ident, serial, body, left in rows]
 
     def maintenance(self) -> list[Send]:
+        self.rollouts.step()
         return [Send(topic, message, 1, expires) for topic, message, expires in self.orders.due()]
 
     # --- What people must see ---------------------------------------------------------------

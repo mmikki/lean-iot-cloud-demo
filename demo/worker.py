@@ -113,7 +113,7 @@ class Worker:
                 self.mqtt.loop_stop()
 
     def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests) -> None:
-        due = dict.fromkeys(("subscribe", "requests", "beat", "resend", "tidy", "bans", "silent"), 0.0)
+        due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent"), 0.0)
 
         def every(what: str, seconds: float) -> bool:
             if time.monotonic() < due[what]:
@@ -132,7 +132,8 @@ class Worker:
                 while (sends := requests.next()) is not None:
                     self.send(sends)
                 self.send(handlers.commands())
-                self.send(handlers.maintenance())
+                if every("maintenance", 0.5):
+                    self.send(handlers.maintenance())
             if every("beat", 2):
                 db.execute("INSERT INTO platform.worker (beat_at, broker) VALUES (now(), %s) ON CONFLICT (one) "
                            "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
@@ -161,7 +162,8 @@ def tidy(db: psycopg.Connection) -> None:
     days = int(os.environ.get("TELEMETRY_DAYS", "7"))
     db.execute("DELETE FROM telemetry.reading WHERE received_at < now() - make_interval(days => %s)", (days,))
     db.execute("DELETE FROM platform.command WHERE state IN ('answered', 'expired') AND created_at < now() - interval '30 days'")
-    db.execute("DELETE FROM platform.maintenance_order WHERE finished_at < now() - interval '1 year'")
+    db.execute("DELETE FROM platform.rollout WHERE finished_at < now() - interval '1 year'")      # with its orders
+    db.execute("DELETE FROM platform.maintenance_order WHERE rollout IS NULL AND finished_at < now() - interval '1 year'")
     db.execute("DELETE FROM platform.alarm WHERE closed_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.presence WHERE at < now() - interval '1 day'")
 

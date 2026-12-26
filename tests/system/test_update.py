@@ -19,34 +19,34 @@ def three_releases(cloud):
 
 def test_a_held_device_is_updated(cloud):
     assert (shown(cloud)["access"], shown(cloud)["version"]) == ("limited", "1.0.0")
-    ident = cloud.order(BOARD, op="update", version="1.1.0")
+    ident = cloud.update(BOARD, "1.1.0")
     until(lambda: cloud.order_state(BOARD, ident) == "installed", timeout=90)
     assert (shown(cloud)["access"], shown(cloud)["version"]) == ("limited", "1.1.0")
     done = [a["action"] for a in cloud.operator("GET", f"/audit?serial={BOARD}")[1]]
-    assert [a for a in done if a.startswith("update")] == ["update_installed", "update_trial", "update_ordered"]
+    assert [a for a in done if a.startswith("update")] == ["update_installed", "update_trial"]
 
 
 def test_a_version_that_doesnt_start_goes_back(cloud):
     cloud.released(BOARD)
-    ident = cloud.order(BOARD, op="update", version="1.2.0")
+    ident = cloud.update(BOARD, "1.2.0")
     until(lambda: cloud.order_state(BOARD, ident) == "went_back", timeout=150)
     assert shown(cloud)["version"] == "1.1.0"
-    alarms = cloud.alarms(BOARD)
-    assert "1.2.0" in alarms["update_failed"]["detail"] and set(alarms) == {"update_failed"}
+    alarms = until(lambda: cloud.alarms(BOARD))
+    assert "went back" in alarms["rollout_stopped"]["detail"] and set(alarms) == {"rollout_stopped"}
 
 
 def test_an_update_with_no_way_back_must_be_meant(cloud):
-    status, why = cloud.maintainer("POST", f"/devices/{BOARD}/orders", {"op": "update", "version": "1.3.0"})
+    status, why = cloud.maintainer("POST", "/rollouts", {"version": "1.3.0", "devices": [BOARD]})
     assert status == 409 and "for good" in why["error"]
-    ident = cloud.order(BOARD, op="update", version="1.3.0", no_way_back=True)
+    ident = cloud.update(BOARD, "1.3.0", no_way_back=True)
     until(lambda: cloud.order_state(BOARD, ident) == "installed", timeout=90)
-    assert cloud.maintainer("POST", f"/devices/{BOARD}/orders", {"op": "update", "version": "1.2.0"})[0] == 409
+    assert cloud.maintainer("POST", "/rollouts", {"version": "1.2.0", "devices": [BOARD]})[0] == 409
 
 
 @pytest.mark.parametrize("serial", [BOARD, "DEMO-0002"])
 def test_a_restart(cloud, serial):
     until(lambda: cloud.operator("GET", f"/devices/{serial}")[1]["registration"], timeout=30)
     before = cloud.operator("GET", f"/devices/{serial}")[1]["registration"]["req"]
-    ident = cloud.order(serial, op="restart")
+    ident = cloud.restart(serial)
     until(lambda: cloud.order_state(serial, ident) == "done", timeout=40)
     assert cloud.operator("GET", f"/devices/{serial}")[1]["registration"]["req"] != before

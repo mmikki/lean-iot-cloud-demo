@@ -64,7 +64,7 @@ erDiagram
     }
 ```
 
-Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
+Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
 who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life; and `telemetry.reading`.
 
 ## 3. A device's access
@@ -120,6 +120,7 @@ Not only the code: a mistake in the code can't break these.
 | The web part can't change a device's access | It may only add a request |
 | EMQX's user sees no table | It may call one function |
 | Only an operator with `maintain` can order an update or a restart, and a device has one open order | A trigger, and a unique index |
+| No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
 | An update with no way back needs an order that says so | A trigger compares the security counters |
 | A release can't be changed or deleted, nor added by the worker or the web part | Only the publisher's user may add one, and no user may more |
 | A release is always in the audit | A trigger. The publisher can't write there itself |
@@ -148,5 +149,5 @@ signed token checked by whoever does the work.
 | Readings | 7 days, a setting |
 | Registrations | The newest 20 for each device |
 | Answered and expired commands, closed alarms | 30 days |
-| Finished updates and restarts | 1 year |
+| Finished rollouts with their orders, and finished restarts | 1 year |
 | Audit, releases | Not deleted by the demo |

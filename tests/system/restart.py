@@ -18,7 +18,7 @@ def test_before(cloud):
         cloud.released(SERIAL)
     state = until(lambda: (c := cloud.domain(SERIAL))["status"] == "ok" and c["desired"] and c)
     # An update, whose reading the worker's end interrupts.
-    ident = cloud.order(BOARD, op="update", version="1.1.0")
+    ident = cloud.update(BOARD, "1.1.0")
     until(lambda: cloud.order_state(BOARD, ident) == "taken", timeout=20)
     KEPT.write_text(json.dumps([state, ident]))
 
@@ -35,4 +35,4 @@ def test_after(cloud):
     until(lambda: cloud.command_state(SERIAL, ident)["state"] == "answered", timeout=40)
     print("the update, after the restart:", cloud.order_state(BOARD, order))
     until(lambda: cloud.order_state(BOARD, order) == "installed", timeout=90)
-    assert "update_failed" not in cloud.alarms(BOARD)
+    until(lambda: cloud.rollout(cloud.orders(BOARD)[0]["rollout"])["state"] == "done")

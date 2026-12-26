@@ -1,7 +1,7 @@
-"""Orders and pieces of firmware, with a device that says what the test wants."""
+"""Orders, rollouts and pieces of firmware, with a device that says what the test wants."""
 
-import json
 import queue
+import time
 import uuid
 
 import pytest
@@ -28,7 +28,7 @@ def ordered(cloud, device):
     def make(serial):
         d = device(serial)
         says(d)
-        ident = cloud.order(serial, op="update", version="1.1.0")
+        ident = cloud.update(serial, "1.1.0")
         o = d.orders.get(timeout=5)
         assert o == {"op": "update", "id": ident.replace("-", ""), "version": "1.1.0"}
         return d, ident
@@ -96,6 +96,7 @@ def test_the_trial_is_answered_and_then_installed(cloud, ordered):
     assert result(d, ident, "trial", "1.1.0") == "hold" and cloud.order_state(d.serial, ident) == "trial"
     result(d, ident, "installed", "1.1.0")
     assert cloud.order_state(d.serial, ident) == "installed" and not cloud.alarms(d.serial)
+    until(lambda: cloud.rollout(cloud.orders(d.serial)[0]["rollout"])["state"] == "done")
     result(d, ident, "went_back")       # damaged later: the old one is the rescue
     assert cloud.order_state(d.serial, ident) == "went_back" and "update_failed" in cloud.alarms(d.serial)
 
@@ -109,7 +110,8 @@ def test_one_that_failed_goes_once_more(cloud, ordered):
     second = str(uuid.UUID(o["id"]))
     assert cloud.orders(d.serial)[0]["again_for"] == first
     result(d, second, "failed")
-    assert len(cloud.orders(d.serial)) == 2 and "twice" in cloud.alarms(d.serial)["update_failed"]["detail"]
+    assert len(cloud.orders(d.serial)) == 2 and \
+        "twice" in until(lambda: cloud.alarms(d.serial))["rollout_stopped"]["detail"]
 
 
 def test_a_result_without_its_id(cloud, ordered):
@@ -123,8 +125,8 @@ def test_silence_is_an_alarm_and_a_late_word_counts(cloud, ordered):
     d, ident = ordered("T-ORDER-5")
     cloud.db.execute("UPDATE platform.maintenance_order SET sent_at = now() - interval '91 minutes' WHERE id = %s", (ident,))
     until(lambda: cloud.order_state(d.serial, ident) == "no_word")
-    assert "update_failed" in cloud.alarms(d.serial)
-    cloud.order(d.serial, op="restart")
+    assert "rollout_stopped" in until(lambda: cloud.alarms(d.serial))
+    cloud.restart(d.serial)
     result(d, ident, "trial", "1.1.0")      # another order is open: not two, and the trial is answered
     assert cloud.order_state(d.serial, ident) == "no_word"
     result(d, ident, "installed", "1.1.0")
@@ -147,13 +149,138 @@ def test_a_shut_out_or_absent_device_is_sent_nothing_and_the_order_expires(cloud
     says(d)
     d.stop()
     until(lambda: not cloud.operator("GET", f"/devices/{d.serial}")[1]["online"])
-    ident = cloud.order(d.serial, op="update", version="1.1.0", expires_in_s=2)
+    ident = cloud.update(d.serial, "1.1.0", expires_in_s=2)
     until(lambda: cloud.order_state(d.serial, ident) == "expired")
     assert cloud.orders(d.serial)[0]["attempts"] == 0
-    assert json.dumps(cloud.alarms(d.serial)) == "{}"
+    assert "wasn't there" in until(lambda: cloud.alarms(d.serial))["rollout_stopped"]["detail"]
 
 
 def test_a_device_of_another_model_is_offered_nothing(cloud, device):
     d = device("T-ORDER-9")
-    status, why = cloud.maintainer("POST", f"/devices/{d.serial}/orders", {"op": "update", "version": "1.1.0"})
+    status, why = cloud.maintainer("POST", "/rollouts", {"version": "1.1.0", "devices": [d.serial]})
     assert status == 409 and "demo-firmware" in why["error"]
+
+
+# --- Rollouts --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fleet(device):
+    def make(name, n):
+        devices = [device(f"T-{name}-{i}") for i in range(n)]
+        for d in devices:
+            says(d)
+        return devices
+    return make
+
+
+def orders_of(cloud, rollout):
+    return [d["order"] for d in cloud.rollout(rollout)["devices"]]
+
+
+def becomes(cloud, d, what, version):
+    ident = cloud.orders(d.serial)[0]["id"]
+    d.answer = None
+    result(d, ident, what, version)
+
+
+def test_the_first_then_the_rest_a_few_at_a_time(cloud, fleet):
+    a, b, c, d = fleet("ROLL-A", 4)
+    r = cloud.roll_out("1.1.0", *(x.serial for x in (a, b, c, d)), first=1, at_once=2)
+    until(lambda: orders_of(cloud, r) == ["sent", None, None, None])
+    becomes(cloud, a, "trial", "1.1.0")
+    time.sleep(1.5)
+    assert orders_of(cloud, r) == ["trial", None, None, None]       # a trial proves nothing yet
+    becomes(cloud, a, "installed", "1.1.0")
+    until(lambda: orders_of(cloud, r) == ["installed", "sent", "sent", None])
+    becomes(cloud, c, "installed", "1.1.0")
+    until(lambda: orders_of(cloud, r) == ["installed", "sent", "installed", "sent"])
+    for x in (b, d):
+        becomes(cloud, x, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "done")
+    assert not any(cloud.alarms(x.serial) for x in (a, b, c, d))
+
+
+def test_one_that_goes_back_stops_it_until_somebody_decides(cloud, fleet):
+    a, b, c = fleet("ROLL-B", 3)
+    r = cloud.roll_out("1.1.0", *(x.serial for x in (a, b, c)))
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    assert cloud.maintainer("POST", f"/rollouts/{r}/continue")[0] == 409        # it hasn't stopped
+    becomes(cloud, a, "went_back", "1.0.0")
+    until(lambda: cloud.rollout(r)["state"] == "stopped")
+    assert "went back" in cloud.rollout(r)["why"] and "rollout_stopped" in cloud.alarms(a.serial)
+    time.sleep(1.5)
+    assert orders_of(cloud, r) == ["went_back", None, None] and b.orders.empty() and c.orders.empty()
+    for who in (cloud.operator, cloud.releaser):
+        assert who("POST", f"/rollouts/{r}/continue")[0] == 403 and who("POST", f"/rollouts/{r}/end")[0] == 403
+    assert cloud.maintainer("POST", f"/rollouts/{r}/continue")[0] == 202
+    until(lambda: orders_of(cloud, r) == ["went_back", "sent", "sent"])
+    for x in (b, c):
+        becomes(cloud, x, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "done")
+    assert cloud.rollout(r)["devices"][0]["passed"]
+
+
+def test_what_isnt_sent_is_taken_back(cloud, fleet):
+    """Two go first; one is away. The other goes back, so the absent one must
+    never get its order, also if it comes back."""
+    a, away, c = fleet("ROLL-C", 3)
+    away.stop()
+    until(lambda: not cloud.operator("GET", f"/devices/{away.serial}")[1]["online"])
+    r = cloud.roll_out("1.1.0", *(x.serial for x in (a, away, c)), first=2)
+    until(lambda: orders_of(cloud, r) == ["sent", "waiting", None])
+    becomes(cloud, a, "went_back", "1.0.0")
+    until(lambda: orders_of(cloud, r) == ["went_back", "cancelled", None])
+    away.start()
+    until(lambda: away.answer)
+    time.sleep(1.5)
+    assert away.orders.empty()
+    assert cloud.maintainer("POST", f"/rollouts/{r}/end")[0] == 202
+    until(lambda: cloud.rollout(r)["state"] == "ended")
+    assert cloud.maintainer("POST", f"/rollouts/{r}/continue")[0] == 409
+    assert cloud.maintainer("POST", f"/rollouts/{r}/end")[0] == 409
+    assert away.orders.empty() and c.orders.empty()
+
+
+def test_ended_by_hand_while_it_goes(cloud, fleet):
+    a, b = fleet("ROLL-D", 2)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    assert cloud.maintainer("POST", f"/rollouts/{r}/end")[0] == 202
+    until(lambda: cloud.rollout(r)["state"] == "ended")
+    becomes(cloud, a, "installed", "1.1.0")         # it had its order: what it says is shown
+    time.sleep(1.5)
+    assert orders_of(cloud, r) == ["installed", None] and b.orders.empty()
+
+
+def test_a_device_that_has_it_already_is_passed_by(cloud, fleet):
+    a, b = fleet("ROLL-E", 2)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    says(b, version="1.1.0")            # another way
+    becomes(cloud, a, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "done")
+    assert orders_of(cloud, r) == ["installed", None] and b.orders.empty()
+
+
+def test_whoever_loses_the_right_stops_with_it(cloud, fleet):
+    a, b = fleet("ROLL-F", 2)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    cloud.db.execute("INSERT INTO platform.operator VALUES ('leaver', 'x', false, false, false)")
+    cloud.db.execute("UPDATE platform.rollout SET state = 'rest', run_by = 'leaver' WHERE id = %s", (r,))
+    until(lambda: cloud.rollout(r)["state"] == "stopped")
+    assert "may no longer" in cloud.rollout(r)["why"] and b.orders.empty()
+
+
+def test_a_rollout_must_make_sense(cloud, fleet):
+    a, = fleet("ROLL-G", 1)
+
+    def status(**body):
+        return cloud.maintainer("POST", "/rollouts", {"version": "1.1.0", "devices": [a.serial], **body})[0]
+    assert status(devices=[]) == status(devices=[a.serial, a.serial]) == status(first=0) == status(devices=["a/b"]) == 422
+    assert status(version="9.9.9") == status(version="1.3.0") == status(devices=[a.serial, "DEMO-0003"]) == 409
+    assert status(devices=[a.serial, "NO-SUCH"]) == 404
+    for who in (cloud.operator, cloud.releaser):
+        assert who("POST", "/rollouts", {"version": "1.1.0", "devices": [a.serial]})[0] == 403
+    assert not cloud.orders(a.serial)

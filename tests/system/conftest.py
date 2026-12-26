@@ -119,10 +119,23 @@ class Cloud:
     def command_state(self, serial, ident):
         return next(c for c in self.operator("GET", f"/devices/{serial}/commands?limit=200")[1] if c["id"] == ident)
 
-    def order(self, serial, **body):
-        status, o = self.maintainer("POST", f"/devices/{serial}/orders", body)
+    def restart(self, serial):
+        status, o = self.maintainer("POST", f"/devices/{serial}/orders", {"op": "restart"})
         assert status == 202, o
         return o["id"]
+
+    def roll_out(self, version, *devices, **more):
+        status, r = self.maintainer("POST", "/rollouts", {"version": version, "devices": devices, **more})
+        assert status == 202, r
+        return r["id"]
+
+    def rollout(self, ident):
+        return next(r for r in self.maintainer("GET", "/rollouts?limit=200")[1] if r["id"] == ident)
+
+    def update(self, serial, version, **more):
+        """A rollout of one device, and its order's ID."""
+        ident = self.roll_out(version, serial, **more)
+        return until(lambda: next((o for o in self.orders(serial) if o["rollout"] == ident), None))["id"]
 
     def orders(self, serial):
         return self.maintainer("GET", f"/devices/{serial}/orders")[1]

@@ -30,7 +30,7 @@ place is given.
 | Answer the registration of a version on trial | `_register()`, as any other, whatever it says of its orders | `test_orders`: `the_trial_is_answered_and_then_installed`, `what_a_device_makes_up_changes_nothing` |
 | Tell a person if no registration names the order in time | `due()`: the state `no_word`, and an alarm | `test_orders`: `silence_is_an_alarm_and_a_late_word_counts` |
 | Give out firmware by the piece, without a memory, from a list and never a path | `piece()`, to a device with an open order for that version only | `test_orders`: `the_pieces_are_the_file`, `only_who_was_ordered_gets_them`, `a_hostile_question` |
-| **Update a few devices first, then the rest** | **Not done.** One device at a time: [software-updates.md](software-updates.md), step d | |
+| Update a few devices first, then the rest | [rollout.py](../demo/rollout.py). The web part can order an update in no other way: the database refuses it | `test_orders`: `the_first_then_the_rest_a_few_at_a_time`, `one_that_goes_back_stops_it_until_somebody_decides`, `what_isnt_sent_is_taken_back`. `experiments/test_schema.py` |
 | Nothing that can't be undone | No operation revokes a certificate or deletes a device. One exception, which must be confirmed: a security fix that shuts the older software out | `test_access`: `shut_out_and_let_in_again`. `test_update`: `an_update_with_no_way_back_must_be_meant` |
 
 From the guide's later sections:

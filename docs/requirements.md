@@ -1,6 +1,7 @@
 # Requirements
 
-Status: agreed by the owner on 2026-12-24. Steps 1 to 3 are built.
+Status: agreed by the owner on 2026-12-24. Steps 1 to 3 are built, and
+of step 4 the firmware in QEMU and software updates.
 The numbered requirements are the plan for the first version, which is
 steps 1 to 3.
 
@@ -43,7 +44,7 @@ Each step ends with something that can be shown.
 | **1. One thin path** | A device registers and is held. An operator releases it. Its telemetry appears, and a command gets its reply |
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
-| **4. Later, each when wanted** | The firmware in QEMU (built), software updates ([the plan](software-updates.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
+| **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.

@@ -81,6 +81,16 @@ def main() -> None:
         expect(maintainer.locator("main")).to_contain_text("It runs 1.3.0", timeout=90000)
         expect(maintainer.locator("tr", has_text="Update to 1.3.0")).to_contain_text("Installed", timeout=30000)
         maintainer.screenshot(path=SHOTS / "update.png")
+        # And the same from the page for more devices: FW-0003 is the one left.
+        maintainer.get_by_role("link", name="Firmware").click()
+        maintainer.get_by_label("Version").select_option("1.2.0")
+        maintainer.get_by_label("FW-0003").check()
+        maintainer.get_by_role("button", name="Start").click()
+        rollout = maintainer.locator("[data-rollout]").first
+        expect(rollout).to_contain_text("FW-0003 went back", timeout=90000)
+        maintainer.screenshot(path=SHOTS / "rollouts.png")
+        rollout.get_by_role("button", name="End").click()
+        expect(rollout).to_contain_text("ended by maintainer")
         releaser.get_by_role("link", name="Firmware").click()
         expect(releaser.locator("main")).to_contain_text("1.3.0")
         expect(releaser.locator("tr", has_text="1.3.0")).to_contain_text("Shut out for good")

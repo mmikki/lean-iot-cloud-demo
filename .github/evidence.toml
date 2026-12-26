@@ -10,7 +10,7 @@ markers = ["process"]
 # the keys, whose firmware is taken, and what each container can reach.
 [areas.access]
 paths = ["broker/**", "db/**", "device/factory.py", "device/maker.py",
-         "demo/broker.py", "demo/requests.py", "demo/image.py", "demo/publish.py", "compose.yaml"]
+         "demo/broker.py", "demo/requests.py", "demo/image.py", "demo/publish.py", "demo/rollout.py", "compose.yaml"]
 markers = ["sensitive"]
 
 # What devices and browsers send.

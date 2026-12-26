@@ -29,3 +29,9 @@ def test_what_is_no_question():
     assert all(answer(good[:n], KNOWN) is None for n in range(len(good)))
     assert answer(good[:12] + b"\xc0\x0c" + good[14:], KNOWN) is None      # a pointer
     assert answer(good[:2] + b"\x81" + good[3:], KNOWN) is None            # an answer
+
+
+def test_a_line_that_isnt_whole_harms_no_other():
+    """One ended the name server at its start, in CI, and with it every board."""
+    for bad in ("10.213.78. emqx", "10.213.78", "1.2.3.400 x", "a.b.c.d x", ".", "... x", "\0 x"):
+        assert names(f"{bad}\n10.213.77.11 emqx.internal\n") == {"emqx.internal": b"\x0a\xd5\x4d\x0b"}

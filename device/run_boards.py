@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import area         # the client's own, as chip and qemu_run.py
@@ -68,6 +69,16 @@ def board(home: Path) -> None:
         stopping.wait(5)
 
 
+def serve_names() -> None:
+    """Without it no board finds the broker: if it fails, the container ends,
+    and is started again."""
+    try:
+        name_server.serve()
+    except Exception:
+        traceback.print_exc()
+        os._exit(1)
+
+
 def stop(*_) -> None:
     stopping.set()
     for p in list(running.values()):
@@ -77,7 +88,7 @@ def stop(*_) -> None:
 def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    threading.Thread(target=name_server.serve, daemon=True).start()
+    threading.Thread(target=serve_names, daemon=True).start()
     threads = [threading.Thread(target=board, args=(h,)) for h in sorted(HOME.iterdir()) if h.is_dir()]
     for t in threads:
         t.start()

@@ -2,6 +2,7 @@
 the names in this container's own (docs/architecture.md, A-13), IPv4 only,
 and forwards nothing."""
 
+import ipaddress
 import socket
 import struct
 from pathlib import Path
@@ -14,8 +15,10 @@ def names(hosts: str) -> dict[str, bytes]:
     out = {}
     for line in hosts.splitlines():
         address, *of = line.split("#")[0].split() or [""]
-        if address.count(".") == 3:
-            out.update({name.lower(): socket.inet_aton(address) for name in of})
+        try:
+            out.update({name.lower(): ipaddress.IPv4Address(address).packed for name in of})
+        except ValueError:      # IPv6, or a line that isn't whole
+            continue
     return out
 
 
@@ -43,10 +46,11 @@ def answer(question: bytes, known: dict[str, bytes]) -> bytes | None:
 
 
 def serve(at: tuple[str, int] = ("127.0.0.1", 53)) -> None:
-    known = names(Path("/etc/hosts").read_text())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(at)
         while True:
             question, who = s.recvfrom(512)
+            # Read each time: Podman may still be writing it when this starts.
+            known = names(Path("/etc/hosts").read_text())
             if (reply := answer(question, known)) is not None:
                 s.sendto(reply, who)

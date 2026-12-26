@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -14,8 +14,7 @@ remove() {
 clean() { [ -n "${KEEP:-}" ] || remove; }
 trap clean EXIT; trap 'exit 1' INT TERM
 remove
-podman build -q -t localhost/lean-iot-cloud-demo:dev . >/dev/null
-podman build -q -t localhost/lean-iot-cloud-demo-device:dev device >/dev/null
+./demo.sh images > $out/images.log 2>&1 || { tail -20 $out/images.log; exit 1; }
 podman build -q -t localhost/lean-iot-cloud-demo-browser:dev tests >/dev/null 2>&1
 podman run --rm localhost/lean-iot-cloud-demo-device:dev tar -C /usr/local/share/lean-c-iot-client -c . | tar -x -C $out/pinned
 failed=0 pids= names=
@@ -40,22 +39,34 @@ podman run -d --init --name ${p}_tests --network ${p}_inside \
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
-for t in names real_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+releases() {
+    ./demo.sh release 1.1.0 && ./demo.sh release 1.2.0 --broken && ./demo.sh release 1.3.0 --security-fix || return 1
+    ./demo.sh release 1.1.0 | grep -q "was in the cloud already" || return 1
+    # What mustn't work: an older version, one made otherwise, and no version.
+    for wrong in "1.2.5" "1.1.0 --broken" "1.4" "../1.4.0"; do
+        if ./demo.sh release $wrong; then echo "it took $wrong"; return 1; fi
+    done
+    echo "three releases, and four refused"
+}
+start releases releases
+for t in names real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The page, now that there is something to see on it.
 start browser podman run --rm --network host -v ${p}_setup-secrets:/run/setup:ro -v "$PWD/tests/browser.py:/browser.py:ro,z" \
     -v "$PWD/$out/shots:/shots:z" -e DEMO_URL=http://127.0.0.1:$DEMO_PORT localhost/lean-iot-cloud-demo-browser:dev python3 /browser.py
-start before_restart py tests/system/restart.py -m before
 finish
+# After the browser: its update must still be under way when the worker is killed.
+start before_restart py tests/system/restart.py -m before; finish
 podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
-start worker_killed py tests/system/restart.py -m after; finish
+start worker_killed py tests/system/restart.py -m after -rP; finish
 podman stop -t 5 ${p}_db_1 >/dev/null
 start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null
 start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; finish
 
-for part in web db worker emqx; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
+podman ps -a > $out/containers.log 2>&1 || true
+for part in web db worker emqx boards; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 [ $failed = 0 ] && echo "All passed." || { echo "Logs: $out"; exit 1; }

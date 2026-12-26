@@ -22,6 +22,8 @@ from psycopg.types.json import Jsonb
 
 from . import config_store
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
+from .maintenance import Orders, piece
+from .rollout import Rollouts
 from .telemetry import TelemetrySink, readings
 
 # What a device gets when it is released for the first time: its telemetry
@@ -67,6 +69,7 @@ def audit(db: Connection, actor: str, action: str, serial: str | None, **detail)
 class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
+        self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
 
@@ -86,6 +89,9 @@ class Handlers:
                     return self._register(serial, access, payload)
                 if parts[2] == "cfg" and len(parts) == 4 and parts[3] in CONFIG_TYPES:
                     return self._config(serial, parts[3], payload)
+                if rest == "fw/get":
+                    answer = piece(self.db, serial, payload)
+                    return [Send(*answer)] if answer else []
                 if access != "released":
                     return []       # the broker refuses these; one may have been on its way
                 if rest in ("telemetry", "event"):
@@ -148,6 +154,7 @@ class Handlers:
                     if body["config"].get("state") == _digest(cloud.devices[serial]):
                         self.db.execute("UPDATE platform.registration SET config_known = true WHERE id = %s", (row[0],))
             answer, reason = self.word(serial)
+            self.orders.heard(serial, body)
         return [self.registration_answer(serial, body["req"], answer, reason)]
 
     def word(self, serial: str) -> tuple[str, str | None]:
@@ -278,6 +285,10 @@ class Handlers:
                 (COMMAND_RETRY_S,)).fetchall()
         return [Send(f"c2d/{serial}/cmd", _json({**body, "id": ident.hex}), 1, max(1, int(left)))
                 for ident, serial, body, left in rows]
+
+    def maintenance(self) -> list[Send]:
+        self.rollouts.step()
+        return [Send(topic, message, 1, expires) for topic, message, expires in self.orders.due()]
 
     # --- What people must see ---------------------------------------------------------------
 

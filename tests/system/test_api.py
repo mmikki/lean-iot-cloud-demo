@@ -32,6 +32,10 @@ def test_each_operator_only_what_they_may(cloud):
     assert access(cloud.releaser, "hold") == 403
     assert cloud.releaser("POST", ONE + "/commands", {"do": "ping"})[0] == 403
     assert cloud.releaser("PUT", ONE + "/config/telemetry", {"schema": 1, "content": {}})[0] == 403
+    for who in (cloud.operator, cloud.releaser):
+        assert who("POST", ONE + "/orders", {"op": "restart"})[0] == 403
+    assert {access(cloud.maintainer, a) for a in ("release", "hold", "block", "unblock")} == {403}
+    assert cloud.maintainer("POST", ONE + "/commands", {"do": "ping"})[0] == 403
 
 
 def test_bad_input_is_refused(cloud):
@@ -41,6 +45,10 @@ def test_bad_input_is_refused(cloud):
     assert o("POST", ONE + "/commands", {"do": "ping", "surprise": 1})[0] == 422
     assert o("POST", ONE + "/access", {"action": "hold", "reason": ""})[0] == 422
     assert o("POST", ONE + "/config/telemetry/resolve", {"how": "replace", "reported": [0, 0]})[0] == 422
+    m = cloud.maintainer
+    assert m("POST", ONE + "/orders", {"op": "update"})[0] == 422
+    assert m("POST", "/rollouts", {"version": "../1.1.0", "devices": ["DEMO-0003"]})[0] == 422
+    assert m("POST", "/devices/NO-SUCH/orders", {"op": "restart"})[0] == 404
     assert o("GET", "/devices/NO-SUCH")[0] == 404 and o("GET", "/requests/999999")[0] == 404
     assert o("POST", "/devices/NO-SUCH/commands", {"do": "ping"})[0] == 404
 

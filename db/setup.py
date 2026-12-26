@@ -19,9 +19,13 @@ def hash_password(password: str) -> str:
     return f"scrypt${salt.hex()}${hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=2**26).hex()}"
 
 
+DOES = {"can_operate": "commands, configuration, hold", "can_release": "release, shut out, let in again",
+        "can_maintain": "software updates, restarts"}
+
+
 def operators(made: dict) -> None:
     for name, o in made["operators"].items():
-        does = "commands, configuration, hold" if o["can_operate"] else "release, shut out, let in again"
+        does = ", ".join(what for right, what in DOES.items() if o[right])
         print(f"  {name:10} {o['password']:14} {does}")
 
 
@@ -34,12 +38,12 @@ def main() -> None:
             print("setup: the database is ready already")
             return
         db.execute((HERE / "schema.sql").read_text())
-        for who in ("worker", "web", "emqx"):
+        for who in ("worker", "web", "emqx", "publisher"):
             db.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(
                 sql.Identifier(f"demo_{who}"), sql.Literal(made["passwords"][who])))
         for name, o in made["operators"].items():
-            db.execute("INSERT INTO platform.operator VALUES (%s, %s, %s, %s)",
-                       (name, hash_password(o["password"]), o["can_operate"], o["can_release"]))
+            db.execute("INSERT INTO platform.operator VALUES (%s, %s, %s, %s, %s)",
+                       (name, hash_password(o["password"]), *(o[right] for right in DOES)))
         for serial in made["devices"]:
             db.execute("INSERT INTO platform.device (serial, expected) VALUES (%s, true)", (serial,))
         db.execute("INSERT INTO platform.audit (actor, action, detail) VALUES ('setup', 'installed', '{}')")

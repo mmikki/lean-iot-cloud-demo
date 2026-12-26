@@ -110,9 +110,9 @@ function alarms(serial) {
 }
 
 function devicesPage() {
-  const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Last heard", "Alarms"], devices.map((d) => [
+  const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Software", "Last heard", "Alarms"], devices.map((d) => [
     el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), d.expected ? null : el("span", { class: "quiet" }, " unknown to the factory")),
-    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), when(d.seen_at), d.alarms || "",
+    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), d.version || "", when(d.seen_at), d.alarms || "",
   ]), "No devices"));
   const open = alarms(null);
   page("Devices", [open, list], async () => {
@@ -127,6 +127,61 @@ function auditPage() {
   ]), "Nothing yet"));
   page("Audit", [list], async () => list.show(await api("GET", "/audit?limit=200")));
 }
+
+function firmwarePage() {
+  const list = part("Signed releases", (rows) => table(["Version", "For", "Added", "Size", "Older versions"], rows.map((r) => [
+    r.version, r.model, when(r.added_at), `${Math.round(Math.max(...r.files.map((f) => f.size)) / 1024)} KB`,
+    r.shuts_out_older ? state("warn", "Shut out for good, once a device has confirmed it") : "Stay as a rescue",
+  ]), "None yet. On the computer that runs the demo: ./demo.sh release 1.1.0"));
+  const rollouts = part("Rollouts", (rows) => (rows.length ? rows.map((r) => {
+    const decide = (what, label) => el("button", { disabled: !session.can_maintain, onclick: doing(async () => { await api("POST", `/rollouts/${r.id}/${what}`); toast(`Rollout ${r.id}: ${label.toLowerCase()}`); await refresh(); }) }, label);
+    const over = r.devices.filter((d) => d.order === "installed").length;
+    return el("div", { class: "domain", "data-rollout": r.id },
+      el("p", {}, el("strong", {}, `${r.id}: to ${r.version}`), " ", state(ROLLOUT[r.state][0], ROLLOUT[r.state][1]), r.why ? ` ${r.why}.` : "",
+        el("span", { class: "quiet" }, ` ${over} of ${r.devices.length} installed · by ${r.run_by}, ${time(r.created_at)}`)),
+      table(["Device", "State"], r.devices.map((d, n) => [
+        el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), n < r.first ? el("span", { class: "quiet" }, " goes first") : null),
+        el("td", {}, d.order ? orderState(d.order) : state("", r.state === "done" ? "Had it already" : "Not ordered"), d.passed ? el("span", { class: "quiet" }, " left as it is") : null)])),
+      el("div", { class: "row" }, r.state === "stopped" ? decide("continue", "Continue without the failed") : null,
+        ["first", "rest", "stopped"].includes(r.state) ? decide("end", "End") : null));
+  }) : el("p", { class: "quiet" }, "None yet")));
+  page("Firmware", [list, start(), rollouts], async () => {
+    const [releases, devices, all] = await Promise.all([api("GET", "/releases?limit=200"), api("GET", "/devices?limit=200"), api("GET", "/rollouts?limit=20")]);
+    list.show(releases); form.show([releases.map((r) => [r.version, r.model, r.counter]), devices.map((d) => [d.serial, d.version, d.model])]); rollouts.show(all);
+  });
+
+  // A new rollout: the devices that could take the chosen version.
+  function start() {
+    form = part("New rollout", ([releases, devices]) => {
+      if (!releases.length) return el("p", { class: "quiet" }, "There is no release yet");
+      const pick = el("select", { "aria-label": "Version", onchange: () => offer() }, ...releases.map(([v]) => el("option", { value: v }, v)));
+      const first = el("input", { type: "number", min: "1", max: "200", value: "1", "aria-label": "How many go first" });
+      const sure = el("input", { type: "checkbox", "aria-label": "No way back" });
+      const sureLabel = el("label", { hidden: true }, sure, " There is no way back to an older version. I know");
+      const boxes = el("div", { class: "row" });
+      const go = el("button", { onclick: doing(async () => {
+        const chosen = [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
+        if (!chosen.length) throw new Error("Choose at least one device");
+        const r = await api("POST", "/rollouts", { version: pick.value, devices: chosen, first: Number(first.value), no_way_back: sure.checked });
+        toast(`Rollout ${r.id} to ${r.version}: started`); await refresh();
+      }) }, "Start");
+      const counters = Object.fromEntries(releases.map(([v, , c]) => [v, c]));
+      const offer = () => {
+        const [version, model, counter] = releases.find(([v]) => v === pick.value);
+        const fit = devices.filter(([, v, m]) => m === model && /^\d+\.\d+\.\d+$/.test(v || "") && newer(version, v));
+        boxes.replaceChildren(...(fit.length ? fit.map(([serial, v]) => el("label", {}, el("input", { type: "checkbox", value: serial }), ` ${serial} (${v})`))
+          : [el("span", { class: "quiet" }, "No device can take it")]));
+        sureLabel.hidden = !fit.some(([, v]) => counter > (counters[v] || 0)); sure.checked = false;
+        go.disabled = !session.can_maintain || !fit.length;
+      };
+      offer();
+      return [el("div", { class: "row" }, el("label", {}, "Version ", pick), el("label", {}, "First ", first)), boxes, el("div", { class: "row" }, sureLabel, go)];
+    });
+    return form;
+  }
+}
+const ROLLOUT = { first: ["warn", "The first ones"], rest: ["warn", "The rest"], stopped: ["bad", "Stopped:"], ended: ["", "Ended:"], done: ["good", "Done"] };
+let form;
 
 const UNITS = { temp_mc: ["Temperature", "°C", 1000], supply_mv: ["Supply", "V", 1000] };
 const unit = (name) => UNITS[name] || [name, "", 1];
@@ -159,6 +214,7 @@ function devicePage(serial) {
   const send = (label, body) => el("button", { disabled: !can.can_operate, onclick: doing(async () => { await api("POST", `${path}/commands`, body); await refresh(); }) }, label);
   commands.node.append(el("div", { class: "row" }, send("Ping", { do: "ping" }), send("LED on", { do: "led", on: true }), send("LED off", { do: "led", on: false })));
 
+  const software = maintenance(serial, path, can);
   const metric = el("select", { "aria-label": "Which reading", onchange: () => refresh() }, el("option", { value: "temp_mc" }, "Temperature"));
   const minutes = el("select", { "aria-label": "Period", onchange: () => refresh() },
     ...[[10, "10 minutes"], [60, "Hour"], [1440, "Day"], [10080, "Week"]].map(([v, t]) => el("option", { value: v }, t)));
@@ -167,13 +223,56 @@ function devicePage(serial) {
 
   const config = configuration(path, can);
   const open = alarms(serial);
-  page(serial, [open, now, telemetry, commands, config, reg], async () => {
-    const [d, c, k, t, a] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`),
+  page(serial, [open, now, telemetry, commands, config, software, reg], async () => {
+    const [d, c, k, o, f, t, a] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
       api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200")]);
-    now.show(d); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
+    now.show(d); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
     open.show(a.filter((x) => x.serial === serial));
     for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
   });
+}
+
+const ORDER = { waiting: "Waiting for the device", sent: "Sent", taken: "The device reads it", trial: "On trial", installed: "Installed",
+  done: "Restarted", went_back: "Went back to the old version", refused: "Refused by the device", failed: "Failed", expired: "Expired, never sent",
+  no_word: "Nothing heard in time", cancelled: "Taken back, never sent" };
+const ORDER_KIND = { installed: "good", done: "good", waiting: "warn", sent: "warn", taken: "warn", trial: "warn", cancelled: "" };
+const orderState = (s) => state(ORDER_KIND[s] === undefined ? "bad" : ORDER_KIND[s], ORDER[s]);
+const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split(".").map(Number)); return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0; };
+
+function maintenance(serial, path, can) {
+  const pick = el("select", { "aria-label": "New version", onchange: () => warn() });
+  const sure = el("input", { type: "checkbox" });
+  const sureLabel = el("label", { hidden: true }, sure, " There is no way back to an older version. I know");
+  let counters = {}, runs = 0;
+  const warn = () => { sureLabel.hidden = !((counters[pick.value] || 0) > runs); sure.checked = false; };
+  const order = (label, where, body) => el("button", { disabled: true, onclick: doing(async () => { await api("POST", where, body()); toast(`${label}: ordered`); await refresh(); }) }, label);
+  const update = order("Update", "/rollouts", () => ({ version: pick.value, devices: [serial], no_way_back: sure.checked }));
+  const restart = order("Restart", `${path}/orders`, () => ({ op: "restart" }));
+  const row = el("div", { class: "row" }, pick, sureLabel, update, restart);
+  const list = part("Software", ([version, orders]) => [el("p", {}, "It runs ", el("strong", {}, version || "a version it hasn't told")),
+    table(["Ordered", "By", "What", "State", "Tries"], orders.map((o) => [when(o.created_at), o.created_by,
+      (o.kind === "update" ? `Update to ${o.version}` : "Restart") + (o.again_for ? ", again" : ""), orderState(o.state), o.attempts]), "No orders yet")]);
+  list.node.append(row);
+  let last;
+  return {
+    node: list.node,
+    show(device, orders, releases) {
+      list.show([device.version, orders]);
+      const known = /^\d+\.\d+\.\d+$/.test(device.version || "");
+      const fit = releases.filter((r) => r.model === device.model && (!known || newer(r.version, device.version)));
+      const now = JSON.stringify([device.version, fit]);
+      if (now !== last) {
+        last = now;
+        counters = Object.fromEntries(releases.map((r) => [r.version, r.counter]));
+        runs = counters[device.version] || 0;
+        pick.replaceChildren(...(fit.length ? fit.map((r) => el("option", { value: r.version }, r.version)) : [el("option", { value: "" }, "No newer version")]));
+        warn();
+      }
+      const busy = orders.some((o) => ["waiting", "sent", "taken", "trial"].includes(o.state));
+      update.disabled = !can.can_maintain || busy || !fit.length;
+      restart.disabled = !can.can_maintain || busy;
+    },
+  };
 }
 
 const DECIDE = { drifted: "Changed on the device itself", conflict: "Changed on the device while our change was on its way",
@@ -250,7 +349,7 @@ function signInPage() {
   main.replaceChildren(el("section", {}, el("h1", {}, "Sign in"), el("form", { class: "sign-in", onsubmit: doing(async () => {
     session = await api("POST", "/session", { name: name.value, password: password.value }); route();
   }) }, el("label", {}, "Name", name), el("label", {}, "Password", password), el("button", {}, "Sign in"),
-  el("p", { class: "quiet" }, "./demo.sh passwords shows both operators' passwords. One can operate, the other release."))));
+  el("p", { class: "quiet" }, "./demo.sh passwords shows the three operators' passwords. One can operate, one release, one maintain."))));
   name.focus();
 }
 
@@ -259,11 +358,11 @@ function route() {
   const who = document.getElementById("who");
   who.replaceChildren();
   if (!session) return signInPage();
-  who.append(`${session.name} (${[session.can_operate && "operates", session.can_release && "releases"].filter(Boolean).join(", ")}) `,
+  who.append(`${session.name} (${[session.can_operate && "operates", session.can_release && "releases", session.can_maintain && "maintains"].filter(Boolean).join(", ")}) `,
     el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));
   const device = location.hash.match(/^#\/device\/(.+)$/);
   if (device) return devicePage(decodeURIComponent(device[1]));
-  return location.hash === "#/audit" ? auditPage() : devicesPage();
+  return ({ "#/audit": auditPage, "#/firmware": firmwarePage }[location.hash] || devicesPage)();
 }
 window.addEventListener("hashchange", route);
 api("GET", "/session").then((s) => { session = s; }, () => {}).then(route);

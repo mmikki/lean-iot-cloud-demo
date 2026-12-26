@@ -31,6 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config_store import from_json
+from .publish import VERSION, number
 
 log = logging.getLogger("web")
 STATIC = Path(__file__).parent / "static"
@@ -75,6 +76,29 @@ class Resolve(Body):
     def _content(self):
         if (self.how == "replace") != (self.content is not None):
             raise ValueError("content goes with replace, and only with it")
+        return self
+
+
+class NewOrder(Body):
+    op: Literal["restart"]
+    expires_in_s: int = Field(3600, ge=1, le=604800)
+
+
+SerialText = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")]
+
+
+class NewRollout(Body):
+    version: str = Field(pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+    devices: Annotated[list[SerialText], Field(min_length=1, max_length=200)]
+    first: int = Field(1, ge=1, le=200)
+    at_once: int = Field(10, ge=1, le=100)
+    no_way_back: bool = False
+    expires_in_s: int = Field(3600, ge=1, le=604800)
+
+    @model_validator(mode="after")
+    def _once_each(self):
+        if len(set(self.devices)) != len(self.devices):
+            raise ValueError("a device is there twice")
         return self
 
 
@@ -131,7 +155,8 @@ class Attempts:
 def signed_in(request: Request) -> dict:
     token = request.cookies.get("session", "")
     with database() as db:
-        who = db.execute("SELECT o.name, o.can_operate, o.can_release, s.csrf, s.expires_at FROM platform.session s "
+        who = db.execute("SELECT o.name, o.can_operate, o.can_release, o.can_maintain, s.csrf, "
+                         "s.expires_at FROM platform.session s "
                          "JOIN platform.operator o ON o.name = s.operator WHERE s.token_hash = %s AND s.expires_at > now()",
                          (token_hash(token),)).fetchone()
     if who is None:
@@ -182,9 +207,18 @@ def get_request(db, ident: int) -> dict:
 
 
 DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, "
+          "(SELECT left(r.body->'app'->>'version', 32) FROM platform.registration r WHERE r.id = d.registration) AS version, "
+          "(SELECT left(r.body->'platform'->>'model', 64) FROM platform.registration r WHERE r.id = d.registration) AS model, "
           "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
           "FROM platform.device d ")
 COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
+ORDER = ("id, kind, version, rollout, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, "
+         "again_for")
+ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, r.created_by, r.created_at, r.run_by, r.state, r.why, "
+           "r.finished_at, (SELECT json_agg(json_build_object('serial', p.serial, 'passed', p.passed, 'order', "
+           "(SELECT o.state FROM platform.maintenance_order o WHERE o.rollout = r.id AND o.serial = p.serial "
+           "ORDER BY o.created_at DESC LIMIT 1)) ORDER BY p.position) FROM platform.rollout_device p WHERE p.rollout = r.id) "
+           "AS devices FROM platform.rollout r ")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -237,7 +271,7 @@ def app() -> FastAPI:
         # Not `secure`: the demo is plain HTTP on this computer only.
         response.set_cookie("session", token, max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict")
         return {"name": body.name, "can_operate": row["can_operate"], "can_release": row["can_release"],
-                "csrf": csrf, "expires_at": expires}
+                "can_maintain": row["can_maintain"],                 "csrf": csrf, "expires_at": expires}
 
     @api.get(f"{v}/session")
     def who_am_i(who: Who) -> dict:
@@ -298,6 +332,75 @@ def app() -> FastAPI:
                        (who["name"], serial, Jsonb({"id": str(row["id"]), **command})))
             return row
 
+    @api.get(f"{v}/devices/{{serial}}/orders")
+    def list_orders(who: Who, serial: Serial, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            the_device(db, serial)
+            return db.execute(f"SELECT {ORDER} FROM platform.maintenance_order WHERE serial = %s "
+                              "ORDER BY created_at DESC LIMIT %s", (serial, limit)).fetchall()
+
+    @api.post(f"{v}/devices/{{serial}}/orders", status_code=202)
+    def order(who: Who, serial: Serial, body: NewOrder) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            the_device(db, serial)
+            try:
+                row = db.execute("INSERT INTO platform.maintenance_order (kind, serial, created_by, expires_at) "
+                                 f"VALUES (%s, %s, %s, now() + make_interval(secs => %s)) RETURNING {ORDER}",
+                                 (body.op, serial, who["name"], body.expires_in_s)).fetchone()
+            except psycopg.errors.UniqueViolation:
+                raise HTTPException(409, "The device has an order already. Wait until that is over") from None
+            db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
+                       (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex})))
+            return row
+
+    @api.get(f"{v}/rollouts")
+    def list_rollouts(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(ROLLOUT + "ORDER BY r.id DESC LIMIT %s", (limit,)).fetchall()
+
+    @api.post(f"{v}/rollouts", status_code=202)
+    def roll_out(who: Who, body: NewRollout) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            for serial in body.devices:
+                the_device(db, serial)
+                fits(db, serial, body.version)
+                shuts_out = db.execute("SELECT platform.shuts_out(%s, %s) AS so", (serial, body.version)).fetchone()["so"]
+                if shuts_out and not body.no_way_back:
+                    raise HTTPException(409, f"{body.version} shuts the version of {serial} out for good: there is no way back. "
+                                             "Say that you mean it")
+            ident = db.execute("INSERT INTO platform.rollout (version, no_way_back, first, at_once, order_lasts, "
+                               "created_by, run_by) VALUES (%s, %s, %s, %s, make_interval(secs => %s), %s, %s) RETURNING id",
+                               (body.version, body.no_way_back, body.first, body.at_once, body.expires_in_s, who["name"],
+                                who["name"])).fetchone()["id"]
+            for n, serial in enumerate(body.devices):
+                db.execute("INSERT INTO platform.rollout_device (rollout, serial, position) VALUES (%s, %s, %s)",
+                           (ident, serial, n))
+            db.execute("INSERT INTO platform.audit (actor, action, detail) VALUES (%s, 'rollout_ordered', %s)",
+                       (who["name"], Jsonb({"rollout": ident, **body.model_dump()})))
+            return db.execute(ROLLOUT + "WHERE r.id = %s", (ident,)).fetchone()
+
+    def decide(who: dict, ident: int, decision: str) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            row = db.execute(ROLLOUT + "WHERE r.id = %s", (ident,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "No such rollout")
+            if row["state"] not in (("stopped",) if decision == "continue" else ("first", "rest", "stopped")):
+                raise HTTPException(409, "It hasn't stopped" if decision == "continue" else "It is over already")
+            db.execute("INSERT INTO platform.rollout_decision (rollout, decision, decided_by) VALUES (%s, %s, %s)",
+                       (ident, decision, who["name"]))
+            return row
+
+    @api.post(f"{v}/rollouts/{{ident}}/continue", status_code=202)
+    def continue_rollout(who: Who, ident: Ident) -> dict:
+        return decide(who, ident, "continue")
+
+    @api.post(f"{v}/rollouts/{{ident}}/end", status_code=202)
+    def end_rollout(who: Who, ident: Ident) -> dict:
+        return decide(who, ident, "end")
+
     @api.get(f"{v}/devices/{{serial}}/config")
     def get_config(who: Who, serial: Serial) -> list[dict]:
         with database() as db:
@@ -339,6 +442,16 @@ def app() -> FastAPI:
                               "ORDER BY span DESC, received_at DESC LIMIT %s",
                               (minutes * 60 / points, serial, name, since, points)).fetchall()
         return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
+
+    @api.get(f"{v}/releases")
+    def list_releases(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(
+                "SELECT version, model, added_at, counter, counter > (SELECT coalesce(max(o.counter), 0) "
+                "FROM platform.release o WHERE string_to_array(o.version, '.')::int[] < string_to_array(r.version, '.')::int[]) "
+                "AS shuts_out_older, (SELECT json_agg(json_build_object('place', place, 'size', size, 'sha256', "
+                "encode(sha256, 'hex')) ORDER BY place) FROM platform.release_file f WHERE f.version = r.version) AS files "
+                "FROM platform.release r ORDER BY string_to_array(version, '.')::int[] DESC LIMIT %s", (limit,)).fetchall()
 
     @api.get(f"{v}/alarms")
     def list_alarms(who: Who, all: bool = False, limit: Limit = 50) -> list[dict]:
@@ -391,6 +504,21 @@ def app() -> FastAPI:
 
     api.mount("/static", StaticFiles(directory=STATIC))
     return api
+
+
+def fits(db, serial: str, version: str) -> None:
+    """Whether the device can take this release. It decides itself in the
+    end; this tells the operator at once."""
+    release = db.execute("SELECT model FROM platform.release WHERE version = %s", (version,)).fetchone()
+    if release is None:
+        raise HTTPException(409, "There is no such release")
+    device = db.execute("SELECT r.body->'platform'->>'model' AS model, r.body->'app'->>'version' AS version "
+                        "FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
+                        "WHERE d.serial = %s", (serial,)).fetchone()
+    if device is None or device["model"] != release["model"]:
+        raise HTTPException(409, f"This release is for {release['model']}, and {serial} hasn't said that it is one")
+    if VERSION.fullmatch(device["version"] or "") and number(version) <= number(device["version"]):
+        raise HTTPException(409, f"{serial} runs {device['version']}, and takes only a newer one")
 
 
 def content(db, domain: str, schema: int | None, hash_: bytes | None) -> bytes | None:

@@ -19,7 +19,9 @@ CREATE TABLE platform.operator (
     password_hash text NOT NULL,
     -- operate: commands, configuration, hold. release: release, shut out, let in again.
     can_operate   boolean NOT NULL DEFAULT false,
-    can_release   boolean NOT NULL DEFAULT false
+    can_release   boolean NOT NULL DEFAULT false,
+    -- maintain: order an update of the software, or a restart.
+    can_maintain  boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE platform.session (
@@ -100,17 +102,25 @@ CREATE INDEX command_open ON platform.command (next_try_at) WHERE state IN ('wai
 -- Who may ask for what is checked here too, not only in the web part's code.
 CREATE FUNCTION platform.check_authority() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    who platform.operator;
-    needs_release boolean := false;
+    asks text;
+    who record;     -- the rights only: the worker may not read the passwords' hashes
+    allowed boolean;
 BEGIN
     IF TG_TABLE_NAME = 'request' THEN
-        SELECT * INTO who FROM platform.operator WHERE name = NEW.requested_by;
-        needs_release := NEW.kind IN ('release', 'block', 'unblock');
+        asks := NEW.requested_by;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := CASE WHEN NEW.kind IN ('release', 'block', 'unblock') THEN who.can_release ELSE who.can_operate END;
+    ELSIF TG_TABLE_NAME = 'rollout_decision' THEN
+        asks := NEW.decided_by;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := who.can_maintain;
     ELSE
-        SELECT * INTO who FROM platform.operator WHERE name = NEW.created_by;
+        asks := NEW.created_by;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := CASE WHEN TG_TABLE_NAME = 'command' THEN who.can_operate ELSE who.can_maintain END;
     END IF;
-    IF NOT (CASE WHEN needs_release THEN who.can_release ELSE who.can_operate END) THEN
-        RAISE EXCEPTION 'operator % may not do this', who.name USING ERRCODE = 'insufficient_privilege';
+    IF allowed IS NOT TRUE THEN
+        RAISE EXCEPTION 'operator % may not do this', asks USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN NEW;
 END $$;
@@ -183,6 +193,129 @@ CREATE TABLE platform.config_edit (         -- the device's own audit of local e
     PRIMARY KEY (serial, life, seq),
     FOREIGN KEY (serial, life) REFERENCES platform.config_life
 );
+
+-- --- Releases of the devices' firmware ----------------------------------------------
+-- Added by demo/publish.py, which checks the maker's signature. Nobody may
+-- change or delete one: another content needs another version.
+
+CREATE DOMAIN platform.version AS text
+    CHECK (VALUE ~ '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$');
+
+CREATE TABLE platform.release (
+    version  platform.version PRIMARY KEY,
+    model    text NOT NULL,                 -- as the devices it is for name themselves
+    -- Once a device has confirmed it, no version with a lower one starts there again.
+    counter  bigint NOT NULL CHECK (counter >= 0),
+    added_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE platform.release_file (        -- one for each place in a device's flash
+    version platform.version NOT NULL REFERENCES platform.release,
+    place   text NOT NULL CHECK (place IN ('A', 'B')),
+    content bytea NOT NULL,
+    size    integer NOT NULL GENERATED ALWAYS AS (length(content)) STORED,
+    sha256  bytea NOT NULL,
+    PRIMARY KEY (version, place),
+    CHECK (sha256 = pg_catalog.sha256(content))
+);
+-- Not compressed, so that a piece is read without the rest of the file.
+ALTER TABLE platform.release_file ALTER COLUMN content SET STORAGE EXTERNAL;
+
+-- In the audit by the database itself: the publisher can't leave it out.
+CREATE FUNCTION platform.release_in_audit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    INSERT INTO platform.audit (actor, action, detail)
+    VALUES ('publisher', 'release_added', jsonb_build_object('version', NEW.version, 'counter', NEW.counter));
+    RETURN NEW;
+END $$;
+CREATE TRIGGER in_audit AFTER INSERT ON platform.release
+    FOR EACH ROW EXECUTE FUNCTION platform.release_in_audit();
+
+-- --- Maintenance: updates and restarts -------------------------------------------------
+
+-- An update of one or more devices, `first` of them before the rest (demo/rollout.py).
+CREATE TABLE platform.rollout (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    version     platform.version NOT NULL REFERENCES platform.release,
+    no_way_back boolean NOT NULL DEFAULT false,     -- whoever ordered it knows that it shuts the older ones out
+    first       integer NOT NULL CHECK (first > 0),
+    at_once     integer NOT NULL CHECK (at_once > 0),
+    order_lasts interval NOT NULL,                  -- how long each device's order waits to be sent
+    created_by  text NOT NULL REFERENCES platform.operator,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    run_by      text NOT NULL REFERENCES platform.operator,     -- in whose name it goes on: who continued it last
+    state       text NOT NULL DEFAULT 'first' CHECK (state IN ('first', 'rest', 'stopped', 'ended', 'done')),
+    why         text,
+    finished_at timestamptz,
+    CHECK (run_by = created_by OR state <> 'first'),
+    CHECK ((finished_at IS NULL) = (state IN ('first', 'rest', 'stopped')))
+);
+CREATE TABLE platform.rollout_device (
+    rollout  bigint NOT NULL REFERENCES platform.rollout ON DELETE CASCADE,
+    serial   platform.serial NOT NULL REFERENCES platform.device,
+    position integer NOT NULL,
+    passed   boolean NOT NULL DEFAULT false,        -- it went wrong, and somebody chose to go on without it
+    PRIMARY KEY (rollout, serial),
+    UNIQUE (rollout, position)
+);
+CREATE TABLE platform.rollout_decision (            -- asked for by the web part, done by the worker
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    rollout    bigint NOT NULL REFERENCES platform.rollout ON DELETE CASCADE,
+    decision   text NOT NULL CHECK (decision IN ('continue', 'end')),
+    decided_by text NOT NULL REFERENCES platform.operator,
+    decided_at timestamptz NOT NULL DEFAULT now(),
+    applied    boolean NOT NULL DEFAULT false
+);
+CREATE TRIGGER authority BEFORE INSERT ON platform.rollout
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+CREATE TRIGGER authority BEFORE INSERT ON platform.rollout_decision
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+
+CREATE TABLE platform.maintenance_order (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    kind        text NOT NULL CHECK (kind IN ('update', 'restart')),
+    serial      platform.serial NOT NULL REFERENCES platform.device,
+    version     platform.version REFERENCES platform.release,
+    no_way_back boolean NOT NULL DEFAULT false,
+    rollout     bigint REFERENCES platform.rollout ON DELETE CASCADE,
+    created_by  text NOT NULL REFERENCES platform.operator,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    expires_at  timestamptz NOT NULL,               -- not sent after this
+    state       text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sent', 'taken', 'trial',
+                    'installed', 'done', 'went_back', 'refused', 'failed', 'expired', 'no_word', 'cancelled')),
+    attempts    integer NOT NULL DEFAULT 0,
+    next_try_at timestamptz NOT NULL DEFAULT now(),
+    sent_at     timestamptz,                        -- the first time
+    finished_at timestamptz,
+    again_for   uuid REFERENCES platform.maintenance_order ON DELETE SET NULL,  -- the failed one that this repeats
+    CHECK ((kind = 'update') = (version IS NOT NULL)),
+    CHECK ((kind = 'update') = (rollout IS NOT NULL)),      -- no update without one
+    CHECK (expires_at > created_at),
+    CHECK ((finished_at IS NULL) = (state IN ('waiting', 'sent', 'taken', 'trial')))
+);
+CREATE UNIQUE INDEX one_open_order ON platform.maintenance_order (serial) WHERE state IN ('waiting', 'sent', 'taken', 'trial');
+CREATE INDEX order_of_rollout ON platform.maintenance_order (rollout, serial, created_at);
+CREATE TRIGGER authority BEFORE INSERT ON platform.maintenance_order
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+
+-- An update that can't be undone needs a word that says so, from whoever orders it.
+CREATE FUNCTION platform.shuts_out(serial platform.serial, version platform.version) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT (SELECT r.counter FROM platform.release r WHERE r.version = $2) > coalesce((
+        SELECT r.counter FROM platform.device d JOIN platform.registration g ON g.id = d.registration
+        JOIN platform.release r ON r.version::text = g.body->'app'->>'version' WHERE d.serial = $1), 0)
+$$;
+CREATE FUNCTION platform.check_no_way_back() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.kind = 'update' AND NOT NEW.no_way_back AND platform.shuts_out(NEW.serial, NEW.version) THEN
+        RAISE EXCEPTION 'this version shuts the older ones out for good, and the order doesn''t say so'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER no_way_back BEFORE INSERT ON platform.maintenance_order
+    FOR EACH ROW EXECUTE FUNCTION platform.check_no_way_back();
 
 -- --- What people must see -----------------------------------------------------------
 
@@ -264,6 +397,7 @@ $$;
 CREATE ROLE demo_worker LOGIN;
 CREATE ROLE demo_web LOGIN;
 CREATE ROLE demo_emqx LOGIN;
+CREATE ROLE demo_publisher LOGIN;
 
 REVOKE ALL ON FUNCTION broker.rules FROM PUBLIC;
 GRANT USAGE ON SCHEMA broker TO demo_emqx;
@@ -271,8 +405,13 @@ GRANT EXECUTE ON FUNCTION broker.rules TO demo_emqx;
 
 GRANT USAGE ON SCHEMA platform, telemetry TO demo_worker, demo_web;
 GRANT SELECT ON ALL TABLES IN SCHEMA platform, telemetry TO demo_worker, demo_web;
+REVOKE SELECT ON platform.release_file FROM demo_web;       -- it shows them, and doesn't hand them out
+GRANT SELECT (version, place, size, sha256) ON platform.release_file TO demo_web;
+GRANT USAGE ON SCHEMA platform TO demo_publisher;
+GRANT SELECT (version, counter), INSERT (version, model, counter) ON platform.release TO demo_publisher;
+GRANT SELECT (version, place, sha256), INSERT (version, place, content, sha256) ON platform.release_file TO demo_publisher;
 REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
-GRANT SELECT (name, can_operate, can_release) ON platform.operator TO demo_worker;
+GRANT SELECT (name, can_operate, can_release, can_maintain) ON platform.operator TO demo_worker;
 
 GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_content,
     platform.config_domain, platform.config_life, platform.alarm, platform.worker TO demo_worker;
@@ -282,10 +421,20 @@ GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_
 GRANT DELETE ON platform.registration, platform.presence, platform.command, platform.alarm TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
+GRANT UPDATE (state, why, run_by, finished_at), DELETE ON platform.rollout TO demo_worker;
+GRANT UPDATE (passed) ON platform.rollout_device TO demo_worker;
+GRANT UPDATE (applied) ON platform.rollout_decision TO demo_worker;
+GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_at, again_for), DELETE,
+    UPDATE (state, attempts, next_try_at, sent_at, finished_at) ON platform.maintenance_order TO demo_worker;
 GRANT INSERT, DELETE ON telemetry.reading TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
 GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;
+-- Restarts only: an update is a rollout, and its orders are the worker's.
+GRANT INSERT (kind, serial, created_by, expires_at) ON platform.maintenance_order TO demo_web;
+GRANT INSERT (version, no_way_back, first, at_once, order_lasts, created_by, run_by) ON platform.rollout TO demo_web;
+GRANT INSERT (rollout, serial, position) ON platform.rollout_device TO demo_web;
+GRANT INSERT (rollout, decision, decided_by) ON platform.rollout_decision TO demo_web;
 GRANT INSERT, DELETE ON platform.session TO demo_web;
 GRANT INSERT ON platform.audit TO demo_web;
 GRANT UPDATE (closed_at, closed_by) ON platform.alarm TO demo_web;

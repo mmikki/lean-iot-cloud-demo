@@ -3,7 +3,7 @@
 # installation of its own. Close other heavy programs first.
 set -eu
 cd "$(dirname "$0")/.."
-export DEMO_PROJECT=lean-iot-cloud-measure DEMO_PORT=18081 DEMO_DEVICES=1 DEMO_NET=10.213.79
+export DEMO_PROJECT=lean-iot-cloud-measure DEMO_PORT=18081 DEMO_DEVICES=1 DEMO_BOARDS=0 DEMO_NET=10.213.79
 trap './demo.sh reset >/dev/null 2>&1 || true' EXIT; trap 'exit 1' INT TERM
 ./demo.sh up >/dev/null 2>&1
 p=$DEMO_PROJECT

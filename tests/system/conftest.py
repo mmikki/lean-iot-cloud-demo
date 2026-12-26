@@ -91,7 +91,7 @@ def conforms(method, path, status, body):
 
 class Cloud:
     def __init__(self):
-        self.operator, self.releaser = Api("operator"), Api("releaser")
+        self.operator, self.releaser, self.maintainer = (Api(n) for n in ("operator", "releaser", "maintainer"))
         self.db = psycopg.connect(host="db", dbname="demo", user="postgres", password=MADE["passwords"]["admin"], autocommit=True)
 
     def one(self, sql, *args):
@@ -118,6 +118,30 @@ class Cloud:
 
     def command_state(self, serial, ident):
         return next(c for c in self.operator("GET", f"/devices/{serial}/commands?limit=200")[1] if c["id"] == ident)
+
+    def restart(self, serial):
+        status, o = self.maintainer("POST", f"/devices/{serial}/orders", {"op": "restart"})
+        assert status == 202, o
+        return o["id"]
+
+    def roll_out(self, version, *devices, **more):
+        status, r = self.maintainer("POST", "/rollouts", {"version": version, "devices": devices, **more})
+        assert status == 202, r
+        return r["id"]
+
+    def rollout(self, ident):
+        return next(r for r in self.maintainer("GET", "/rollouts?limit=200")[1] if r["id"] == ident)
+
+    def update(self, serial, version, **more):
+        """A rollout of one device, and its order's ID."""
+        ident = self.roll_out(version, serial, **more)
+        return until(lambda: next((o for o in self.orders(serial) if o["rollout"] == ident), None))["id"]
+
+    def orders(self, serial):
+        return self.maintainer("GET", f"/devices/{serial}/orders")[1]
+
+    def order_state(self, serial, ident):
+        return next(o for o in self.orders(serial) if o["id"] == ident)["state"]
 
     def domain(self, serial, name="telemetry"):
         return next((c for c in self.operator("GET", f"/devices/{serial}/config")[1] if c["domain"] == name), None)

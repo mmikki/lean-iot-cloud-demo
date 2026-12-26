@@ -18,13 +18,14 @@ device.
 ## Try it
 
 You need Podman (or Docker, not tested yet) and Python 3 on Linux. The
-first start builds two container images, and downloads several more.
+first start builds four container images, and downloads several more. One of
+them holds a compiler and takes 1.7 GB.
 
 ```sh
 ./demo.sh up
 ```
 
-It prints the page's address, on this computer only, and two operators'
+It prints the page's address, on this computer only, and three operators'
 passwords. Every key and password is made new for your installation.
 
 1. Sign in as **releaser** and open `DEMO-0001`. It is connected but held:
@@ -34,9 +35,18 @@ passwords. Every key and password is made new for your installation.
    Change the `telemetry` domain's `interval_s`.
 4. Release `MODEL-0001` too, then run `./demo.sh local-edit 30`: a technician
    changes its interval on site. The page shows the drift, and you decide.
-5. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
+5. Run `./demo.sh release 1.1.0`: new firmware is signed, checked and listed under
+   **Firmware**. Sign in as **maintainer**, open `FW-0001`, held or not, and **Update** it: it
+   reads the firmware, restarts on trial and confirms itself, in less than half a minute. Then try
+   `./demo.sh release 1.2.0 --broken` on it, and see it go back to 1.1.0.
+6. Under **Firmware**, start a rollout of 1.2.0 to `FW-0002` and `FW-0003`, one of them first. It
+   stops there, and the other one never gets the bad version. **End** it, make 1.3.0 without
+   `--broken`, and roll that out to all three.
+7. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 
-`DEMO-…` devices run the real client. `MODEL-0001` is a small Python model of
+`DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
+emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a
+seed: a real device needs a real source. `MODEL-0001` is a small Python model of
 a device, because the client's reference application takes no local edits.
 
 `./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
@@ -51,6 +61,7 @@ installation of their own.
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
+| [docs/software-updates.md](docs/software-updates.md) | How devices get new software, and what stops a bad version |
 | [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |
 | [docs/limits.md](docs/limits.md) | What the demo takes, measured |
 | [docs/licences.md](docs/licences.md) | Every component and its licence |

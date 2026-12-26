@@ -3,7 +3,10 @@
 #   ./demo.sh up         build what is missing, start, and print how to sign in
 #   ./demo.sh passwords  print the operators' passwords again
 #   ./demo.sh local-edit [30]  a technician changes MODEL-0001's interval on site
+#   ./demo.sh release 1.1.0 [--security-fix] [--broken]
+#                        sign new firmware and give it to the cloud
 #   ./demo.sh logs [part]
+#   ./demo.sh images     build every image again, such as after an update
 #   ./demo.sh down       stop; keys and data stay
 #   ./demo.sh reset      stop, and delete every key and all data of the demo
 # DEMO_PORT is the page's port, 8080. DEMO_NET is the first three numbers of
@@ -57,15 +60,29 @@ passwords() {
 # podman-compose leaves them, and with them the addresses they were made with.
 networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_web" >/dev/null 2>&1 || true; }
 
+# Those that are missing; with the word "all", every one again.
+images() {
+    build() { # name, folder, option
+        [ "$again" = all ] || ! $engine image inspect "localhost/$1:dev" >/dev/null 2>&1 || return 0
+        $engine build ${3:-} -t "localhost/$1:dev" "$2"
+    }
+    again=${1:-}
+    build lean-iot-cloud-demo .
+    for target in linux maker boards; do
+        name=lean-iot-cloud-demo-$target; [ $target != linux ] || name=lean-iot-cloud-demo-device
+        build $name device --target=$target
+    done
+}
+
 case "${1:-}" in
+images) images all ;;
 up)
     warn
-    for i in lean-iot-cloud-demo:.  lean-iot-cloud-demo-device:device; do
-        $engine image inspect "localhost/${i%%:*}:dev" >/dev/null 2>&1 || $engine build -t "localhost/${i%%:*}:dev" "${i#*:}"
-    done
+    images
     # Podman would run the two one-shot parts again as others' dependencies,
     # so they are started here and not by depends_on.
     compose --profile once run --rm --no-deps -T factory
+    compose --profile once run --rm --no-deps -T maker
     compose up -d db || {
         echo "The database didn't start. If it was 'network create' that failed, ${DEMO_NET:-10.213.77}.0/24 is in" >&2
         echo "use on this computer. After an update, the network can be the old version's. For both:" >&2
@@ -82,8 +99,13 @@ up)
     ;;
 passwords) passwords ;;
 local-edit) compose exec -T model python device/model_device.py edit "${2:-30}" ;;
+release)
+    shift
+    compose --profile once run --rm --no-deps -T maker release "$@"
+    compose --profile once run --rm --no-deps -T publish python -m demo.publish "$1"
+    ;;
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down; networks ;;
 reset) compose --profile once down -v; networks ;;
-*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

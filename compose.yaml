@@ -41,15 +41,23 @@ services:
       - devices:/out/devices
       - model-secrets:/out/model
       - boards:/out/boards
+      - publisher-secrets:/out/publisher
 
-  maker:            # once: the signing keys, and the firmware they sign
+  maker:            # once, and for each release: the signing keys, and the firmware they sign
     profiles: [once]
     image: localhost/lean-iot-cloud-demo-maker:dev
     build: { context: device, target: maker }
     network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
-    volumes: [maker:/maker, firmware:/firmware]
+    volumes: [maker:/maker, firmware:/firmware, releases:/releases]
+
+  publish:          # once for each release: into the database, if its signature is right
+    <<: *back-end
+    profiles: [once]
+    user: "10008"
+    command: [python, -m, demo.publish]
+    volumes: [publisher-secrets:/run/secrets:ro, releases:/releases:ro]
 
   db:
     image: docker.io/library/postgres:18
@@ -164,5 +172,7 @@ volumes:
   boards:
   maker:
   firmware:
+  releases:
+  publisher-secrets:
   db-data:
   emqx-data:

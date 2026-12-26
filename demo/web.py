@@ -340,6 +340,16 @@ def app() -> FastAPI:
                               (minutes * 60 / points, serial, name, since, points)).fetchall()
         return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
 
+    @api.get(f"{v}/releases")
+    def list_releases(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(
+                "SELECT version, model, added_at, counter, counter > (SELECT coalesce(max(o.counter), 0) "
+                "FROM platform.release o WHERE string_to_array(o.version, '.')::int[] < string_to_array(r.version, '.')::int[]) "
+                "AS shuts_out_older, (SELECT json_agg(json_build_object('place', place, 'size', size, 'sha256', "
+                "encode(sha256, 'hex')) ORDER BY place) FROM platform.release_file f WHERE f.version = r.version) AS files "
+                "FROM platform.release r ORDER BY string_to_array(version, '.')::int[] DESC LIMIT %s", (limit,)).fetchall()
+
     @api.get(f"{v}/alarms")
     def list_alarms(who: Who, all: bool = False, limit: Limit = 50) -> list[dict]:
         with database() as db:

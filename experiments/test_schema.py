@@ -63,6 +63,14 @@ def test_only_one_who_operates_may_send_a_command(as_role):
     ("demo_worker", "SELECT * FROM platform.session"),
     ("demo_emqx", "SELECT * FROM platform.device"),
     ("demo_emqx", "SELECT * FROM telemetry.reading"),
+    ("demo_web", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)"),
+    ("demo_web", "SELECT content FROM platform.release_file"),
+    ("demo_worker", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)"),
+    ("demo_worker", "UPDATE platform.release_file SET content = ''"),
+    ("demo_publisher", "UPDATE platform.release SET counter = 0"),
+    ("demo_publisher", "DELETE FROM platform.release_file"),
+    ("demo_publisher", "SELECT * FROM platform.device"),
+    ("demo_publisher", "INSERT INTO platform.audit (actor, action) VALUES ('x', 'y')"),
 ])
 def test_not_permitted(as_role, role, sql):
     with pytest.raises(errors.InsufficientPrivilege):
@@ -89,3 +97,17 @@ def test_one_open_alarm_of_a_kind(as_role):
     as_role("demo_worker", sql)
     with pytest.raises(errors.UniqueViolation):
         as_role("demo_worker", sql)
+
+
+def test_a_release_is_added_whole_and_is_in_the_audit(as_role):
+    add = "INSERT INTO platform.release (version, model, counter) VALUES (%s, 'm', 0)"
+    file = "INSERT INTO platform.release_file (version, place, content, sha256) VALUES ('1.1.0', 'A', 'abc', {})"
+    as_role("demo_publisher", add, "1.1.0")
+    with pytest.raises(errors.CheckViolation):
+        as_role("demo_publisher", file.format("sha256('abd')"))
+    assert as_role("demo_publisher", file.format("sha256('abc')")) == 1
+    assert as_role("demo_web", "SELECT actor, detail->>'version' FROM platform.audit WHERE action = 'release_added'") \
+        == [("publisher", "1.1.0")]
+    for wrong in ("1.1", "1.01.0", "1.1.0\n", "../1.1.0", "1.1.0/A"):
+        with pytest.raises(errors.CheckViolation):
+            as_role("demo_publisher", add, wrong)

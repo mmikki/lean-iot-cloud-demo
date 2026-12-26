@@ -184,6 +184,44 @@ CREATE TABLE platform.config_edit (         -- the device's own audit of local e
     FOREIGN KEY (serial, life) REFERENCES platform.config_life
 );
 
+-- --- Releases of the devices' firmware ----------------------------------------------
+-- Added by demo/publish.py, which checks the maker's signature. Nobody may
+-- change or delete one: another content needs another version.
+
+CREATE DOMAIN platform.version AS text
+    CHECK (VALUE ~ '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$');
+
+CREATE TABLE platform.release (
+    version  platform.version PRIMARY KEY,
+    model    text NOT NULL,                 -- as the devices it is for name themselves
+    -- Once a device has confirmed it, no version with a lower one starts there again.
+    counter  bigint NOT NULL CHECK (counter >= 0),
+    added_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE platform.release_file (        -- one for each place in a device's flash
+    version platform.version NOT NULL REFERENCES platform.release,
+    place   text NOT NULL CHECK (place IN ('A', 'B')),
+    content bytea NOT NULL,
+    size    integer NOT NULL GENERATED ALWAYS AS (length(content)) STORED,
+    sha256  bytea NOT NULL,
+    PRIMARY KEY (version, place),
+    CHECK (sha256 = pg_catalog.sha256(content))
+);
+-- Not compressed, so that a piece is read without the rest of the file.
+ALTER TABLE platform.release_file ALTER COLUMN content SET STORAGE EXTERNAL;
+
+-- In the audit by the database itself: the publisher can't leave it out.
+CREATE FUNCTION platform.release_in_audit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    INSERT INTO platform.audit (actor, action, detail)
+    VALUES ('publisher', 'release_added', jsonb_build_object('version', NEW.version, 'counter', NEW.counter));
+    RETURN NEW;
+END $$;
+CREATE TRIGGER in_audit AFTER INSERT ON platform.release
+    FOR EACH ROW EXECUTE FUNCTION platform.release_in_audit();
+
 -- --- What people must see -----------------------------------------------------------
 
 CREATE TABLE platform.alarm (
@@ -264,6 +302,7 @@ $$;
 CREATE ROLE demo_worker LOGIN;
 CREATE ROLE demo_web LOGIN;
 CREATE ROLE demo_emqx LOGIN;
+CREATE ROLE demo_publisher LOGIN;
 
 REVOKE ALL ON FUNCTION broker.rules FROM PUBLIC;
 GRANT USAGE ON SCHEMA broker TO demo_emqx;
@@ -271,6 +310,11 @@ GRANT EXECUTE ON FUNCTION broker.rules TO demo_emqx;
 
 GRANT USAGE ON SCHEMA platform, telemetry TO demo_worker, demo_web;
 GRANT SELECT ON ALL TABLES IN SCHEMA platform, telemetry TO demo_worker, demo_web;
+REVOKE SELECT ON platform.release_file FROM demo_web;       -- it shows them, and doesn't hand them out
+GRANT SELECT (version, place, size, sha256) ON platform.release_file TO demo_web;
+GRANT USAGE ON SCHEMA platform TO demo_publisher;
+GRANT SELECT (version, counter), INSERT (version, model, counter) ON platform.release TO demo_publisher;
+GRANT SELECT (version, place, sha256), INSERT (version, place, content, sha256) ON platform.release_file TO demo_publisher;
 REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
 GRANT SELECT (name, can_operate, can_release) ON platform.operator TO demo_worker;
 

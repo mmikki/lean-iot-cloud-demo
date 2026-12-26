@@ -39,7 +39,17 @@ podman run -d --init --name ${p}_tests --network ${p}_inside \
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
-for t in names real_device emulated_device registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+releases() {
+    ./demo.sh release 1.1.0 && ./demo.sh release 1.2.0 --broken && ./demo.sh release 1.3.0 --security-fix || return 1
+    ./demo.sh release 1.1.0 | grep -q "was in the cloud already" || return 1
+    # What mustn't work: an older version, one made otherwise, and no version.
+    for wrong in "1.2.5" "1.1.0 --broken" "1.4" "../1.4.0"; do
+        if ./demo.sh release $wrong; then echo "it took $wrong"; return 1; fi
+    done
+    echo "three releases, and four refused"
+}
+start releases releases
+for t in names real_device emulated_device releases_listed registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The page, now that there is something to see on it.

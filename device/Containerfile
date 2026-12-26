@@ -27,11 +27,11 @@ ENV CFLAGS=-DconfigUSE_TICKLESS_IDLE=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECOD
 # Built here once, so that the first start only links the keys in. The keys of
 # this build are deleted: no installation accepts them.
 RUN cd /src && scripts/firmware.sh && rm build/fw/keys/*.pem \
-    && chown -R 10006:10006 build/fw && install -d -o 10006 -g 10006 /maker /firmware
+    && chown -R 10006:10006 build/fw && install -d -o 10006 -g 10006 /maker /firmware /releases
 COPY maker.py /usr/local/lib/demo/
 USER 10006
 WORKDIR /src
-CMD ["python3", "/usr/local/lib/demo/maker.py"]
+ENTRYPOINT ["python3", "/usr/local/lib/demo/maker.py"]
 
 FROM docker.io/library/debian:trixie-slim AS boards
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm python3 \

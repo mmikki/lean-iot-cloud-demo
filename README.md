@@ -35,7 +35,9 @@ passwords. Every key and password is made new for your installation.
    Change the `telemetry` domain's `interval_s`.
 4. Release `MODEL-0001` too, then run `./demo.sh local-edit 30`: a technician
    changes its interval on site. The page shows the drift, and you decide.
-5. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
+5. Run `./demo.sh release 1.1.0`: new firmware is signed, checked and listed under
+   **Firmware**. Giving it to the devices isn't built yet.
+6. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 
 `DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a

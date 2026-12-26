@@ -7,9 +7,10 @@ paths = [".github/**", "scripts/**", "test.sh", "CLAUDE.md", "pyproject.toml", "
 markers = ["process"]
 
 # Who may do what: the broker's settings, the database's rules and rights,
-# the keys, and what each container can reach.
+# the keys, whose firmware is taken, and what each container can reach.
 [areas.access]
-paths = ["broker/**", "db/**", "device/factory.py", "demo/broker.py", "demo/requests.py", "compose.yaml"]
+paths = ["broker/**", "db/**", "device/factory.py", "device/maker.py",
+         "demo/broker.py", "demo/requests.py", "demo/image.py", "demo/publish.py", "compose.yaml"]
 markers = ["sensitive"]
 
 # What devices and browsers send.

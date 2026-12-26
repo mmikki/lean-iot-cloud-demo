@@ -44,7 +44,8 @@ flowchart LR
 | **Web** | The API and the pages. Writes requests to the database | Talks to the broker, or holds its credentials |
 | **PostgreSQL** | The one place where the state is kept | |
 | **Demo factory** | Runs once, makes the CAs and certificates | Runs again by itself |
-| **Maker** | Runs once, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
+| **Maker** | Runs once, and for each release, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
+| **Publish** | Runs once for each release: checks the maker's signature with the public keys, and stores it | Changes a release, or anything else |
 | **Emulated boards** | The client's firmware on FreeRTOS, in QEMU, started by its boot loader | Has a real source of random numbers: QEMU's board has none, so it gets a seed at each start |
 
 Web and worker are the same Python project, but separate processes with

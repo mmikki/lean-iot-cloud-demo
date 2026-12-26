@@ -12,6 +12,7 @@ Each directory under /out is a volume of its own, for one part alone:
   web      its database password
   devices  each device's token, and the platform's CA
   model    the model device's key and certificate (model_device.py)
+  publisher  its database password (demo/publish.py)
   boards   each emulated board's token, and the platform's CA (run_boards.py)
 """
 
@@ -34,7 +35,7 @@ OUT = Path(os.environ.get("DEMO_OUT", "/out"))
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
-         "boards": 10007, "ca": 0}
+         "boards": 10007, "publisher": 10008, "ca": 0}
 PEM = ser.Encoding.PEM
 
 
@@ -125,8 +126,8 @@ def board(directory: Path, serial: str, issuer) -> None:
 
 def main() -> None:
     if (OUT / "ca/done").exists():
-        if not (OUT / "boards/platform-ca.der").exists():
-            raise SystemExit("factory: this installation is from before the emulated boards. Its keys and data "
+        if not (OUT / "publisher/db-password").exists():
+            raise SystemExit("factory: this installation is from before the software updates. Its keys and data "
                              "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
         print("factory: this installation has its keys already")
         return
@@ -138,7 +139,7 @@ def main() -> None:
     write_pair(OUT / "ca", "manufacturer", *manufacturer)
     write_pair(OUT / "ca", "platform", *platform)
 
-    password = {who: secrets.token_urlsafe(24) for who in ("admin", "worker", "web", "emqx")}
+    password = {who: secrets.token_urlsafe(24) for who in ("admin", "worker", "web", "emqx", "publisher")}
     api_secret = secrets.token_urlsafe(24)
     write(OUT / "db/admin-password", password["admin"])
 
@@ -157,6 +158,7 @@ def main() -> None:
     write(OUT / "worker/db-password", password["worker"])
     write(OUT / "worker/api-secret", api_secret)
     write(OUT / "web/db-password", password["web"])
+    write(OUT / "publisher/db-password", password["publisher"])
 
     serials = [f"DEMO-{n:04}" for n in range(1, int(os.environ.get("DEMO_DEVICES", "3")) + 1)]
     operators = {

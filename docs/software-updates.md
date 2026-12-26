@@ -1,7 +1,7 @@
 # Software updates
 
-Status: **agreed by the owner on 2026-12-26** (section 10). Step a is built: the
-emulated devices. The rest is a plan.
+Status: **agreed by the owner on 2026-12-26** (section 10). Steps a and b are
+built: the emulated devices, and releases. The rest is a plan.
 
 > **For demonstration only,** as everything here: [production.md](production.md).
 
@@ -93,10 +93,10 @@ files say. The device makes its own check all the same, and that one decides. Th
 cloud's check finds a mistake before any device is asked.
 
 A release is never changed or replaced: another content needs another
-version.
+version. Each must be newer than those before it, with a counter at least as high.
 
 **A security fix can shut the older versions out for good.** The maker sets that
-with a counter in the signed image. After the update has been confirmed there is
+with a counter in the signed image (`--security-fix`). After the update has been confirmed there is
 no way back to them. This is the one thing here that can't be undone, so the
 page says it, and the maintainer must confirm it for that release.
 
@@ -229,7 +229,7 @@ hostile content, and each right.
 | Step | What can be shown |
 |---|---|
 | **a, done** | The emulated devices register, are released, and send telemetry |
-| **b** | Releases are made, signed, published and listed |
+| **b, done** | Releases are made, signed, published and listed |
 | **c** | One device is updated, and one goes back |
 | **d** | Rollouts with a first group, restarts, the page and the documents |
 

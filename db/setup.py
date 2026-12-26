@@ -34,7 +34,7 @@ def main() -> None:
             print("setup: the database is ready already")
             return
         db.execute((HERE / "schema.sql").read_text())
-        for who in ("worker", "web", "emqx"):
+        for who in ("worker", "web", "emqx", "publisher"):
             db.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(
                 sql.Identifier(f"demo_{who}"), sql.Literal(made["passwords"][who])))
         for name, o in made["operators"].items():

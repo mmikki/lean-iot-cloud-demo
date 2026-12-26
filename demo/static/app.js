@@ -128,6 +128,14 @@ function auditPage() {
   page("Audit", [list], async () => list.show(await api("GET", "/audit?limit=200")));
 }
 
+function firmwarePage() {
+  const list = part("Signed releases", (rows) => table(["Version", "For", "Added", "Size", "Older versions"], rows.map((r) => [
+    r.version, r.model, when(r.added_at), `${Math.round(Math.max(...r.files.map((f) => f.size)) / 1024)} KB`,
+    r.shuts_out_older ? state("warn", "Shut out for good, once a device has confirmed it") : "Stay as a rescue",
+  ]), "None yet. On the computer that runs the demo: ./demo.sh release 1.1.0"));
+  page("Firmware", [list], async () => list.show(await api("GET", "/releases?limit=200")));
+}
+
 const UNITS = { temp_mc: ["Temperature", "°C", 1000], supply_mv: ["Supply", "V", 1000] };
 const unit = (name) => UNITS[name] || [name, "", 1];
 
@@ -263,7 +271,7 @@ function route() {
     el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));
   const device = location.hash.match(/^#\/device\/(.+)$/);
   if (device) return devicePage(decodeURIComponent(device[1]));
-  return location.hash === "#/audit" ? auditPage() : devicesPage();
+  return ({ "#/audit": auditPage, "#/firmware": firmwarePage }[location.hash] || devicesPage)();
 }
 window.addEventListener("hashchange", route);
 api("GET", "/session").then((s) => { session = s; }, () => {}).then(route);

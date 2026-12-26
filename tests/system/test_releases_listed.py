@@ -1,0 +1,21 @@
+"""What test.sh has the maker sign, as the cloud has it."""
+
+import hashlib
+
+from conftest import until
+
+
+def test_releases_are_listed_with_what_they_do_to_older_ones(cloud):
+    until(lambda: len(cloud.operator("GET", "/releases")[1]) == 3, timeout=60)
+    status, releases = cloud.releaser("GET", "/releases")
+    assert status == 200
+    assert [(r["version"], r["counter"], r["shuts_out_older"]) for r in releases] == \
+        [("1.3.0", 1, True), ("1.2.0", 0, False), ("1.1.0", 0, False)]
+    for r in releases:
+        assert r["model"] == "demo-firmware"
+        for f in r["files"]:
+            content = cloud.one("SELECT content FROM platform.release_file WHERE (version, place) = (%s, %s)",
+                                r["version"], f["place"])
+            assert (len(content), hashlib.sha256(content).hexdigest()) == (f["size"], f["sha256"])
+    added = [a["detail"]["version"] for a in cloud.operator("GET", "/audit?limit=200")[1] if a["action"] == "release_added"]
+    assert added == ["1.3.0", "1.2.0", "1.1.0"]

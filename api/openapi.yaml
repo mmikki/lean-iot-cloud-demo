@@ -26,6 +26,7 @@ tags:
   - { name: commands }
   - { name: configuration, description: The reconciled model (step 2) }
   - { name: telemetry }
+  - { name: updates, description: The devices' firmware }
   - { name: oversight }
 
 paths:
@@ -260,6 +261,20 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
         '404': { $ref: '#/components/responses/Error' }
 
+  /releases:
+    get:
+      tags: [updates]
+      operationId: listReleases
+      summary: The firmware versions the maker has signed, the highest first
+      description: One is added by `./demo.sh release` on the computer itself, and by nothing here.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200':
+          description: Releases
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Release' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   /alarms:
     get:
       tags: [oversight]
@@ -378,6 +393,27 @@ components:
                     received_at: { $ref: '#/components/schemas/Time' }
                     answer: { enum: [stored, hold, refused] }
                     answered_at: { $ref: '#/components/schemas/Time' }
+    Release:
+      type: object
+      required: [version, model, added_at, counter, shuts_out_older, files]
+      properties:
+        version: { type: string, pattern: '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$' }
+        model: { type: string, description: The devices it is for }
+        added_at: { $ref: '#/components/schemas/Time' }
+        counter: { type: integer, minimum: 0, description: 'Signed with it: a device that has confirmed it starts none with a lower one' }
+        shuts_out_older: { type: boolean, description: 'Its counter is higher than that of every version before it. **This can''t be undone**' }
+        files:
+          type: array
+          description: One for each place in a device's flash
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            required: [place, size, sha256]
+            properties:
+              place: { enum: [A, B] }
+              size: { type: integer }
+              sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     Request:
       type: object
       required: [id, kind, serial, requested_by, requested_at, state, result]

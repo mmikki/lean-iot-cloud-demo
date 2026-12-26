@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -49,16 +49,17 @@ releases() {
     echo "three releases, and four refused"
 }
 start releases releases
-for t in names real_device emulated_device releases_listed registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The page, now that there is something to see on it.
 start browser podman run --rm --network host -v ${p}_setup-secrets:/run/setup:ro -v "$PWD/tests/browser.py:/browser.py:ro,z" \
     -v "$PWD/$out/shots:/shots:z" -e DEMO_URL=http://127.0.0.1:$DEMO_PORT localhost/lean-iot-cloud-demo-browser:dev python3 /browser.py
-start before_restart py tests/system/restart.py -m before
 finish
+# After the browser: its update must still be under way when the worker is killed.
+start before_restart py tests/system/restart.py -m before; finish
 podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
-start worker_killed py tests/system/restart.py -m after; finish
+start worker_killed py tests/system/restart.py -m after -rP; finish
 podman stop -t 5 ${p}_db_1 >/dev/null
 start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null

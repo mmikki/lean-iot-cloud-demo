@@ -132,6 +132,7 @@ class Worker:
                 while (sends := requests.next()) is not None:
                     self.send(sends)
                 self.send(handlers.commands())
+                self.send(handlers.maintenance())
             if every("beat", 2):
                 db.execute("INSERT INTO platform.worker (beat_at, broker) VALUES (now(), %s) ON CONFLICT (one) "
                            "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
@@ -160,6 +161,7 @@ def tidy(db: psycopg.Connection) -> None:
     days = int(os.environ.get("TELEMETRY_DAYS", "7"))
     db.execute("DELETE FROM telemetry.reading WHERE received_at < now() - make_interval(days => %s)", (days,))
     db.execute("DELETE FROM platform.command WHERE state IN ('answered', 'expired') AND created_at < now() - interval '30 days'")
+    db.execute("DELETE FROM platform.maintenance_order WHERE finished_at < now() - interval '1 year'")
     db.execute("DELETE FROM platform.alarm WHERE closed_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.presence WHERE at < now() - interval '1 day'")
 

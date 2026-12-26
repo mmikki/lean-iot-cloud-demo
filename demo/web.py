@@ -31,6 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config_store import from_json
+from .publish import VERSION, number
 
 log = logging.getLogger("web")
 STATIC = Path(__file__).parent / "static"
@@ -75,6 +76,19 @@ class Resolve(Body):
     def _content(self):
         if (self.how == "replace") != (self.content is not None):
             raise ValueError("content goes with replace, and only with it")
+        return self
+
+
+class NewOrder(Body):
+    op: Literal["update", "restart"]
+    version: str | None = Field(None, pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$")
+    no_way_back: bool = False
+    expires_in_s: int = Field(3600, ge=1, le=604800)
+
+    @model_validator(mode="after")
+    def _version(self):
+        if (self.op == "update") != (self.version is not None):
+            raise ValueError("a version goes with update, and only with it")
         return self
 
 
@@ -131,7 +145,8 @@ class Attempts:
 def signed_in(request: Request) -> dict:
     token = request.cookies.get("session", "")
     with database() as db:
-        who = db.execute("SELECT o.name, o.can_operate, o.can_release, s.csrf, s.expires_at FROM platform.session s "
+        who = db.execute("SELECT o.name, o.can_operate, o.can_release, o.can_maintain, s.csrf, "
+                         "s.expires_at FROM platform.session s "
                          "JOIN platform.operator o ON o.name = s.operator WHERE s.token_hash = %s AND s.expires_at > now()",
                          (token_hash(token),)).fetchone()
     if who is None:
@@ -182,9 +197,12 @@ def get_request(db, ident: int) -> dict:
 
 
 DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, "
+          "(SELECT left(r.body->'app'->>'version', 32) FROM platform.registration r WHERE r.id = d.registration) AS version, "
           "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
           "FROM platform.device d ")
 COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
+ORDER = ("id, kind, version, no_way_back, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, "
+         "again_for")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -237,7 +255,7 @@ def app() -> FastAPI:
         # Not `secure`: the demo is plain HTTP on this computer only.
         response.set_cookie("session", token, max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict")
         return {"name": body.name, "can_operate": row["can_operate"], "can_release": row["can_release"],
-                "csrf": csrf, "expires_at": expires}
+                "can_maintain": row["can_maintain"],                 "csrf": csrf, "expires_at": expires}
 
     @api.get(f"{v}/session")
     def who_am_i(who: Who) -> dict:
@@ -296,6 +314,34 @@ def app() -> FastAPI:
                              (serial, Jsonb(command), who["name"], body.expires_in_s)).fetchone()
             db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, 'command', %s, %s)",
                        (who["name"], serial, Jsonb({"id": str(row["id"]), **command})))
+            return row
+
+    @api.get(f"{v}/devices/{{serial}}/orders")
+    def list_orders(who: Who, serial: Serial, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            the_device(db, serial)
+            return db.execute(f"SELECT {ORDER} FROM platform.maintenance_order WHERE serial = %s "
+                              "ORDER BY created_at DESC LIMIT %s", (serial, limit)).fetchall()
+
+    @api.post(f"{v}/devices/{{serial}}/orders", status_code=202)
+    def order(who: Who, serial: Serial, body: NewOrder) -> dict:
+        may(who, "maintain")
+        with database() as db:
+            the_device(db, serial)
+            if body.version is not None:
+                fits(db, serial, body.version)
+            try:
+                row = db.execute("INSERT INTO platform.maintenance_order (kind, serial, version, no_way_back, created_by, "
+                                 "expires_at) VALUES (%s, %s, %s, %s, %s, now() + make_interval(secs => %s)) "
+                                 f"RETURNING {ORDER}", (body.op, serial, body.version, body.no_way_back, who["name"],
+                                                        body.expires_in_s)).fetchone()
+            except psycopg.errors.UniqueViolation:
+                raise HTTPException(409, "The device has an order already. Wait until that is over") from None
+            except psycopg.errors.CheckViolation as e:
+                raise HTTPException(409, f"Refused: {e.diag.message_primary}") from None
+            db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
+                       (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex} | (
+                           {"version": body.version, "no_way_back": body.no_way_back} if body.version else {}))))
             return row
 
     @api.get(f"{v}/devices/{{serial}}/config")
@@ -401,6 +447,21 @@ def app() -> FastAPI:
 
     api.mount("/static", StaticFiles(directory=STATIC))
     return api
+
+
+def fits(db, serial: str, version: str) -> None:
+    """Whether the device can take this release. It decides itself in the
+    end; this tells the operator at once."""
+    release = db.execute("SELECT model FROM platform.release WHERE version = %s", (version,)).fetchone()
+    if release is None:
+        raise HTTPException(409, "There is no such release")
+    device = db.execute("SELECT r.body->'platform'->>'model' AS model, r.body->'app'->>'version' AS version "
+                        "FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
+                        "WHERE d.serial = %s", (serial,)).fetchone()
+    if device is None or device["model"] != release["model"]:
+        raise HTTPException(409, f"This release is for {release['model']}, and the device hasn't said that it is one")
+    if VERSION.fullmatch(device["version"] or "") and number(version) <= number(device["version"]):
+        raise HTTPException(409, f"The device runs {device['version']}, and takes only a newer one")
 
 
 def content(db, domain: str, schema: int | None, hash_: bytes | None) -> bytes | None:

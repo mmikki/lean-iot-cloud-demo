@@ -1,7 +1,7 @@
 # Software updates
 
-Status: **agreed by the owner on 2026-12-26** (section 10). Steps a and b are
-built: the emulated devices, and releases. The rest is a plan.
+Status: **agreed by the owner on 2026-12-26** (section 10). Steps a to c are
+built: the emulated devices, releases, and the update of one device. Rollouts are a plan.
 
 > **For demonstration only,** as everything here: [production.md](production.md).
 
@@ -131,15 +131,14 @@ stateDiagram-v2
 stateDiagram-v2
     [*] --> waiting
     waiting --> sent: connected, and registration answered
-    waiting --> expired: too late
-    sent --> expired: never taken
-    sent --> trial: it runs the new version
+    waiting --> expired: too late, never sent
+    sent --> taken: it asks for the first piece
+    taken --> trial: it runs the new version
     trial --> installed: confirmed
-    trial --> went_back
-    sent --> went_back
-    sent --> refused
-    sent --> failed
-    sent --> no_word: time is up
+    taken --> went_back
+    taken --> refused
+    taken --> failed
+    taken --> no_word: time is up
     trial --> no_word: time is up
 ```
 
@@ -159,10 +158,12 @@ device's **next registration,** which names the order's ID.
 1. An order goes out once the device's current registration is answered `stored`
    or `hold`. Never to one that is shut out or refused.
 2. It is sent at QoS 1, not retained, with an expiry.
-3. If the device registers again and doesn't name the order, the same order
-   goes again with the same ID. The device does each ID once.
+3. It goes again every 30 seconds with the same ID, until the device shows that it has
+   it: by asking for the first piece, or in a registration. The device does each ID once.
 4. A device has at most one open order. The database keeps this.
-5. A late result still counts: if a device speaks after `no_word`, what it says is shown.
+5. An update that shuts the device's present version out for good is refused unless the
+   order says that this is meant. The database checks it too.
+6. A late result still counts: if a device speaks after `no_word`, what it says is shown.
 
 **The registration on trial is answered as any other.** Without an answer
 the device takes its new software for cut off, and goes back. So if this
@@ -172,7 +173,7 @@ the safe side, and the update can be ordered again.
 ### A restart
 
 `{"op":"restart","id":...}` uses the same order, sending rules and right,
-without a rollout. It is done when a registration names its ID.
+without a rollout. It is done when a registration names its ID, and `no_word` after 5 minutes.
 
 ## 7. Giving out the pieces
 
@@ -212,8 +213,8 @@ they belong in object storage, and large images go over HTTPS.
 
 | Where | What |
 |---|---|
-| Database | Tables `release`, `release_file`, `rollout` and `maintenance_order`. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
-| API | `GET /releases`; `GET` and `POST /rollouts`; `POST /rollouts/{id}/continue` and `/end`; `POST /devices/{serial}/restart` |
+| Database | Tables `release`, `release_file` and `maintenance_order`; `rollout` in step d. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
+| API | `GET /releases`; `GET` and `POST /devices/{serial}/orders`, for one update or a restart. In step d `GET` and `POST /rollouts`, `POST /rollouts/{id}/continue` and `/end`, and `orders` then takes only a restart |
 | Page | Releases and rollouts, and each device's version and last update |
 | Commands | `./demo.sh release 1.1.0`, and with `--broken` one that doesn't start, to show the way back |
 | Documents | Requirements, architecture, data model, duties, licences (QEMU is GPL) and production |
@@ -230,8 +231,8 @@ hostile content, and each right.
 |---|---|
 | **a, done** | The emulated devices register, are released, and send telemetry |
 | **b, done** | Releases are made, signed, published and listed |
-| **c** | One device is updated, and one goes back |
-| **d** | Rollouts with a first group, restarts, the page and the documents |
+| **c, done** | One device is updated, and one goes back. Restarts |
+| **d** | Rollouts with a first group, on the page too. The documents for production |
 
 **Found in step a:**
 

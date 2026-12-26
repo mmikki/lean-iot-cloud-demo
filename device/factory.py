@@ -162,9 +162,8 @@ def main() -> None:
 
     serials = [f"DEMO-{n:04}" for n in range(1, int(os.environ.get("DEMO_DEVICES", "3")) + 1)]
     operators = {
-        "operator": {"password": secrets.token_urlsafe(9), "can_operate": True, "can_release": False},
-        "releaser": {"password": secrets.token_urlsafe(9), "can_operate": False, "can_release": True},
-    }
+        name: {"password": secrets.token_urlsafe(9)} | {r: r == right for r in ("can_operate", "can_release", "can_maintain")}
+        for name, right in (("operator", "can_operate"), ("releaser", "can_release"), ("maintainer", "can_maintain"))}
     key, model = ec.generate_private_key(ec.SECP256R1()), "MODEL-0001"
     write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer))
     write(OUT / "model/platform-ca.pem", own)

@@ -91,7 +91,7 @@ def conforms(method, path, status, body):
 
 class Cloud:
     def __init__(self):
-        self.operator, self.releaser = Api("operator"), Api("releaser")
+        self.operator, self.releaser, self.maintainer = (Api(n) for n in ("operator", "releaser", "maintainer"))
         self.db = psycopg.connect(host="db", dbname="demo", user="postgres", password=MADE["passwords"]["admin"], autocommit=True)
 
     def one(self, sql, *args):
@@ -118,6 +118,17 @@ class Cloud:
 
     def command_state(self, serial, ident):
         return next(c for c in self.operator("GET", f"/devices/{serial}/commands?limit=200")[1] if c["id"] == ident)
+
+    def order(self, serial, **body):
+        status, o = self.maintainer("POST", f"/devices/{serial}/orders", body)
+        assert status == 202, o
+        return o["id"]
+
+    def orders(self, serial):
+        return self.maintainer("GET", f"/devices/{serial}/orders")[1]
+
+    def order_state(self, serial, ident):
+        return next(o for o in self.orders(serial) if o["id"] == ident)["state"]
 
     def domain(self, serial, name="telemetry"):
         return next((c for c in self.operator("GET", f"/devices/{serial}/config")[1] if c["domain"] == name), None)

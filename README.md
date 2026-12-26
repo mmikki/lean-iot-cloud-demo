@@ -25,7 +25,7 @@ them holds a compiler and takes 1.7 GB.
 ./demo.sh up
 ```
 
-It prints the page's address, on this computer only, and two operators'
+It prints the page's address, on this computer only, and three operators'
 passwords. Every key and password is made new for your installation.
 
 1. Sign in as **releaser** and open `DEMO-0001`. It is connected but held:
@@ -36,7 +36,9 @@ passwords. Every key and password is made new for your installation.
 4. Release `MODEL-0001` too, then run `./demo.sh local-edit 30`: a technician
    changes its interval on site. The page shows the drift, and you decide.
 5. Run `./demo.sh release 1.1.0`: new firmware is signed, checked and listed under
-   **Firmware**. Giving it to the devices isn't built yet.
+   **Firmware**. Sign in as **maintainer**, open `FW-0001`, held or not, and **Update** it: it
+   reads the firmware, restarts on trial and confirms itself, in less than half a minute. Then try
+   `./demo.sh release 1.2.0 --broken` on it, and see it go back to 1.1.0.
 6. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 
 `DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on

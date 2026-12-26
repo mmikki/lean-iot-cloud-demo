@@ -38,6 +38,8 @@ class ModelDevice:
         self.answer = None                  # the registration's: stored, hold or refused
         self.req = self.registered_as = None
         self.commands: queue.Queue[dict] = queue.Queue()
+        self.orders: queue.Queue[dict] = queue.Queue()      # maintenance: this model does none
+        self.pieces: queue.Queue[tuple[str, bytes]] = queue.Queue()
         self.connections: queue.Queue[int] = queue.Queue()
         self.ends: queue.Queue[int] = queue.Queue()
         self.reply_to_commands = True
@@ -110,6 +112,10 @@ class ModelDevice:
                 self.checked = json.loads(message.payload)
             elif kind == "cmd":
                 self._command(json.loads(message.payload))
+            elif kind == "maint":
+                self.orders.put(json.loads(message.payload))
+            elif kind.startswith("fw/"):
+                self.pieces.put((kind, message.payload))
             elif kind.startswith("cfg/"):
                 self.core.receive(kind[4:], dcbor.decode(message.payload))
                 self._flush()

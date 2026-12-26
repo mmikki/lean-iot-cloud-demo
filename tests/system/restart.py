@@ -8,7 +8,7 @@ import pytest
 from conftest import until
 
 KEPT = Path("/state/kept.json")
-SERIAL = "MODEL-0001"
+SERIAL, BOARD = "MODEL-0001", "FW-0003"
 
 
 @pytest.mark.before
@@ -17,7 +17,10 @@ def test_before(cloud):
     if cloud.operator("GET", f"/devices/{SERIAL}")[1]["access"] != "released":
         cloud.released(SERIAL)
     state = until(lambda: (c := cloud.domain(SERIAL))["status"] == "ok" and c["desired"] and c)
-    KEPT.write_text(json.dumps(state))
+    # An update, whose reading the worker's end interrupts.
+    ident = cloud.order(BOARD, op="update", version="1.1.0")
+    until(lambda: cloud.order_state(BOARD, ident) == "taken", timeout=20)
+    KEPT.write_text(json.dumps([state, ident]))
 
 
 @pytest.mark.after
@@ -25,7 +28,11 @@ def test_after(cloud):
     """The configuration's state is as it was (CFG-1), and everything works:
     nothing was missed, and a command gets its answer."""
     until(lambda: cloud.operator("GET", "/health")[1]["ok"], timeout=40)
-    assert cloud.domain(SERIAL) == json.loads(KEPT.read_text())
+    state, order = json.loads(KEPT.read_text())
+    assert cloud.domain(SERIAL) == state
     until(lambda: cloud.operator("GET", f"/devices/{SERIAL}")[1]["online"], timeout=40)
     ident = cloud.command(SERIAL, {"do": "ping"})
     until(lambda: cloud.command_state(SERIAL, ident)["state"] == "answered", timeout=40)
+    print("the update, after the restart:", cloud.order_state(BOARD, order))
+    until(lambda: cloud.order_state(BOARD, order) == "installed", timeout=90)
+    assert "update_failed" not in cloud.alarms(BOARD)

@@ -15,7 +15,7 @@ markers = ["sensitive"]
 
 # What devices and browsers send.
 [areas.input]
-paths = ["demo/contract.py", "demo/handlers.py", "demo/web.py", "demo/static/**", "contract/**"]
+paths = ["demo/contract.py", "demo/handlers.py", "demo/maintenance.py", "demo/web.py", "demo/static/**", "contract/**"]
 markers = ["sensitive"]
 
 # What is run that isn't ours, and which versions.

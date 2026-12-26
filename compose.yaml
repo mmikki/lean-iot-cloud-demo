@@ -104,6 +104,9 @@ services:
       COMMAND_RETRY_S: "${COMMAND_RETRY_S:-10}"
       BAN_SYNC_S: "${BAN_SYNC_S:-60}"
       NO_REPORT_S: "${NO_REPORT_S:-120}"
+      ORDER_RETRY_S: "${ORDER_RETRY_S:-30}"
+      UPDATE_LIMIT_S: "${UPDATE_LIMIT_S:-5400}"
+      RESTART_LIMIT_S: "${RESTART_LIMIT_S:-300}"
     volumes: [worker-secrets:/run/secrets:ro]
     depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped

@@ -31,7 +31,7 @@ as the first two.
 | PostgreSQL, for the platform's data and the demo's telemetry | A real analytics platform (production.md says where one connects) |
 | A back end in Python, with simple web pages | A separate front-end application |
 | Simulated devices: the client's Linux reference application, and its firmware in QEMU | Real hardware |
-| Two operator roles, made at the first start | User management, single sign-on, several customers |
+| Three operator roles, made at the first start | User management, single sign-on, several customers |
 | One computer, with containers | Kubernetes, cloud deployment |
 
 ## 3. Steps

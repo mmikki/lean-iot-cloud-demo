@@ -11,7 +11,8 @@ DSN = os.environ["ADMIN_DSN"]
 @pytest.fixture
 def as_role():
     with psycopg.connect(DSN) as c:     # rolled back at the end
-        c.execute("INSERT INTO platform.operator VALUES ('olli', 'x', true, false), ('rita', 'x', false, true)")
+        c.execute("INSERT INTO platform.operator VALUES ('olli', 'x', true, false, false), "
+                  "('rita', 'x', false, true, false), ('mia', 'x', false, false, true)")
         c.execute("INSERT INTO platform.device (serial, expected) VALUES ('SN-9', true)")
 
         def run(role, sql, *args):
@@ -111,3 +112,33 @@ def test_a_release_is_added_whole_and_is_in_the_audit(as_role):
     for wrong in ("1.1", "1.01.0", "1.1.0\n", "../1.1.0", "1.1.0/A"):
         with pytest.raises(errors.CheckViolation):
             as_role("demo_publisher", add, wrong)
+
+
+RESTART = ("INSERT INTO platform.maintenance_order (kind, serial, created_by, expires_at) "
+           "VALUES ('restart', 'SN-9', %s, now() + '1 min')")
+UPDATE = ("INSERT INTO platform.maintenance_order (kind, serial, version, no_way_back, created_by, expires_at) "
+          "VALUES ('update', 'SN-9', %s, %s, 'mia', now() + '1 min')")
+
+
+@pytest.mark.parametrize("role", ["demo_web", "demo_worker"])
+def test_only_one_who_maintains_may_order(as_role, role):
+    for who in ("olli", "rita", "nobody"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role(role, RESTART, who)
+    assert as_role(role, RESTART, "mia") == 1
+    with pytest.raises(errors.UniqueViolation):     # one order at a time
+        as_role(role, RESTART, "mia")
+
+
+def test_what_cant_be_undone_must_be_said(as_role):
+    for version, counter in (("1.1.0", 0), ("1.2.0", 1), ("1.3.0", 1)):
+        as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES (%s, 'm', %s)", version, counter)
+    for version in ("1.2.0", "1.3.0"):      # from the factory's version, both shut it out
+        with pytest.raises(errors.CheckViolation):
+            as_role("demo_web", UPDATE, version, False)
+    assert as_role("demo_web", UPDATE, "1.2.0", True) == 1
+    as_role("demo_worker", "UPDATE platform.maintenance_order SET state = 'installed', finished_at = now()")
+    as_role("demo_worker", "WITH r AS (INSERT INTO platform.registration (serial, req, body, answer) VALUES ('SN-9', 'r', "
+            "'{\"app\": {\"version\": \"1.2.0\"}}', 'hold') RETURNING id) "
+            "UPDATE platform.device SET registration = (SELECT id FROM r) WHERE serial = 'SN-9'")
+    assert as_role("demo_web", UPDATE, "1.3.0", False) == 1     # from 1.2.0 it takes nothing more away

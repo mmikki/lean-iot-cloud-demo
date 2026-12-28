@@ -41,7 +41,7 @@ paths = ["tests/**", "experiments/**"]
 
 # The warning that this is a demo is in these: a change to it is worth reading.
 [areas.docs]
-paths = ["docs/**", "README.md", "LICENSE"]
+paths = ["docs/**", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE"]
 markers = ["docs"]
 
 # The gate log (release-process.md, section 15.1): each rule's pattern

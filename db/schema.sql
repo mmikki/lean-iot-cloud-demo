@@ -378,6 +378,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     CROSS JOIN LATERAL (VALUES
         ('limited',  'publish',   'd2c/' || $2 || '/register'),
         ('limited',  'publish',   'd2c/' || $2 || '/cfg/#'),
+        ('limited',  'publish',   'd2c/' || $2 || '/health'),
         ('limited',  'publish',   'd2c/' || $2 || '/fw/get'),
         ('limited',  'subscribe', 'c2d/' || $2 || '/#'),
         ('released', 'publish',   'd2c/' || $2 || '/#'),

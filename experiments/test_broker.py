@@ -35,6 +35,7 @@ def test_rules_come_from_the_database(db):
     d = Client("device-SN-1")
     assert d.connected == 0
     assert d.pub("d2c/SN-1/register") and d.pub("d2c/SN-1/cfg/state") and d.sub("c2d/SN-1/#")
+    assert d.pub("d2c/SN-1/health") and not d.pub("d2c/SN-2/health") and not d.pub("d2c/SN-1/health/x")
     assert not d.pub("d2c/SN-1/telemetry") and not d.pub("d2c/SN-2/register") and not d.sub("c2d/SN-2/#")
     assert not d.sub("#") and not d.sub("$SYS/#") and not d.pub("c2d/SN-1/cmd")
     access(db, "SN-1", "released")

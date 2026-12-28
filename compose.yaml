@@ -88,7 +88,7 @@ services:
         EMQX_NODE__COOKIE=$$(r) EMQX_DASHBOARD__DEFAULT_PASSWORD=$$(r)
         export EMQX_NODE__COOKIE EMQX_DASHBOARD__DEFAULT_PASSWORD
         exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
-    volumes: [./broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro, emqx-secrets:/run/secrets:ro, emqx-data:/opt/emqx/data]
+    volumes: [./broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro, emqx-secrets:/run/secrets:ro, emqx-data:/opt/emqx/data, emqx-log:/opt/emqx/log]
     networks: { inside: { ipv4_address: "${DEMO_NET:-10.213.77}.11", mac_address: "02:00:00:00:00:11" } }
     extra_hosts: *hosts
     depends_on: { db: { condition: service_healthy } }
@@ -179,3 +179,4 @@ volumes:
   publisher-secrets:
   db-data:
   emqx-data:
+  emqx-log:

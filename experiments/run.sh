@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 n=demo-exp img=localhost/lean-iot-cloud-demo:dev run=build/experiments
-clean() { podman rm -f -t 1 $n-db $n-emqx >/dev/null 2>&1 || true; podman network rm -f $n >/dev/null 2>&1 || true; }
+# With -v: their images make volumes without a name.
+clean() { podman rm -f -v -t 1 $n-db $n-emqx >/dev/null 2>&1 || true; podman network rm -f $n >/dev/null 2>&1 || true; }
 trap clean EXIT; clean
 rm -rf $run; mkdir -p $run/pki $run/secrets
 podman build -q -t $img . >/dev/null

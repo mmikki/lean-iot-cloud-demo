@@ -49,9 +49,32 @@ releases() {
     echo "three releases, and four refused"
 }
 start releases releases
-for t in names real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names health real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
+# The devices' faults: on two that the browser leaves alone.
+faults() {
+    for wrong in "break DEMO-0002" "break DEMO-0002 fire" "break FW-0001 sensor" "break ../ca sensor" "repair DEMO-9999"; do
+        if ./demo.sh $wrong; then echo "it took $wrong"; return 1; fi
+    done
+    py tests/system/faults.py -m released || return 1
+    told a_noisy_modem ./demo.sh break DEMO-0001 modem & modem=$!
+    told a_broken_sensor ./demo.sh break DEMO-0002 sensor & sensor=$!
+    wait $modem && wait $sensor || return 1
+    told well_again repair_both
+}
+repair_both() { ./demo.sh repair DEMO-0001 && ./demo.sh repair DEMO-0002; }
+# The test, after the command: again if the first report came too soon to tell.
+told() {
+    test=$1; shift
+    for try in 1 2 3 4 5 6; do
+        "$@" || return 1
+        code=0; py tests/system/faults.py -k $test || code=$?
+        [ $code = 9 ] || return $code
+    done
+    echo "six reports, each too soon"; return 1
+}
+start faults faults
 # The page, now that there is something to see on it.
 start browser podman run --rm --network host -v ${p}_setup-secrets:/run/setup:ro -v "$PWD/tests/browser.py:/browser.py:ro,z" \
     -v "$PWD/$out/shots:/shots:z" -e DEMO_URL=http://127.0.0.1:$DEMO_PORT localhost/lean-iot-cloud-demo-browser:dev python3 /browser.py

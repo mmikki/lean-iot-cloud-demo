@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/health.schema.json",
+  "title": "Health report",
+  "description": "How the device is, on d2c/{serial}/health (HLT-1; docs/health-report.md). Counters run from the device's start, and peaks from the last acknowledged report. What the device doesn't know is left out: 0 means none. Each field has a fixed number, `x-number`, which JSON doesn't carry: it is for a later CBOR form of the same report. A number is never used for another field, also not after its field is gone; `x-reserved` lists those kept free. A receiver ignores a field it doesn't know: a newer device may send more.",
+  "type": "object",
+  "required": ["v", "uptime_s", "interval_s", "client", "problems"],
+  "properties": {
+    "v": { "x-number": 0, "$ref": "common.schema.json#/definitions/formatVersion" },
+    "uptime_s": { "x-number": 1, "description": "Seconds since the device's start. Smaller than in the last report: it has restarted, and every counter began again.", "$ref": "#/definitions/count" },
+    "interval_s": { "x-number": 2, "description": "The time between regular reports, so that the cloud knows when one is missing.", "type": "integer", "minimum": 300, "maximum": 86400 },
+    "client": {
+      "x-number": 3,
+      "description": "Written by the client library.",
+      "type": "object",
+      "required": ["connects", "connect_failures", "ended", "connected_s", "published", "not_published", "received", "dropped", "gated"],
+      "properties": {
+        "connects": { "x-number": 0, "description": "Attempts to connect.", "$ref": "#/definitions/count" },
+        "connect_failures": { "x-number": 1, "description": "Attempts that never reached a connection.", "$ref": "#/definitions/count" },
+        "ended": {
+          "x-number": 2,
+          "description": "How often attempts and connections ended, for each reason that happened: the log events' reasons (docs/log-events.md).",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/reason" },
+          "additionalProperties": { "$ref": "#/definitions/count" }
+        },
+        "connected_s": { "x-number": 3, "description": "Time connected in all, the connection now included.", "$ref": "#/definitions/count" },
+        "published": { "x-number": 4, "description": "Messages sent, at QoS 1 once acknowledged. The client's own, such as registrations and these reports, count too: compare `app` with `app`, not with this.", "$ref": "#/definitions/count" },
+        "not_published": { "x-number": 5, "description": "Messages taken and given up: refused by the server, failed or expired. The client's own count too, as in `published`. One that the application's call refused at once was never taken.", "$ref": "#/definitions/count" },
+        "received": { "x-number": 6, "$ref": "#/definitions/count" },
+        "dropped": { "x-number": 7, "description": "Received, and too large for the device (MQTT-8).", "$ref": "#/definitions/count" },
+        "gated": { "x-number": 8, "description": "Received while the gate was shut, and dropped (REG-15).", "$ref": "#/definitions/count" },
+        "rtt_min_ms": { "x-number": 9, "description": "The shortest time from a PINGREQ to its PINGRESP since the last acknowledged report: the network, without the cloud's work. Absent if no ping was needed.", "$ref": "#/definitions/count" },
+        "rtt_max_ms": { "x-number": 10, "description": "The longest.", "$ref": "#/definitions/count" },
+        "ack_max_ms": { "x-number": 11, "description": "The longest wait for a PUBACK since the last acknowledged report: the network and the cloud's work. One that never came counts as the client's limit, 30 s by default.", "$ref": "#/definitions/count" },
+        "longest_step_us": { "x-number": 12, "description": "The client's longest step since the last acknowledged report (EVT-8).", "$ref": "#/definitions/count" }
+      },
+      "additionalProperties": false
+    },
+    "platform": {
+      "x-number": 4,
+      "description": "Written by the platform layer, as far as the platform knows it.",
+      "type": "object",
+      "properties": {
+        "free_memory_min": { "x-number": 0, "description": "The least memory that was ever free, in bytes.", "$ref": "#/definitions/count" },
+        "battery_pct": { "x-number": 1, "type": "integer", "minimum": 0, "maximum": 100 },
+        "temperature_c": { "x-number": 2, "description": "The device's own, not a sensor's reading.", "type": "integer", "minimum": -100, "maximum": 200 },
+        "storage_writes": { "x-number": 3, "description": "Writes to the flash, for its wear.", "$ref": "#/definitions/count" }
+      },
+      "additionalProperties": false
+    },
+    "app": {
+      "x-number": 5,
+      "description": "The application's work, in units the product defines, such as readings: every application should give it (HLT-4). `done` standing still while `expected` rises is an application that doesn't work, though the client's connection looks healthy.",
+      "type": "object",
+      "required": ["expected", "done"],
+      "properties": {
+        "expected": { "x-number": 0, "$ref": "#/definitions/count" },
+        "done": { "x-number": 1, "$ref": "#/definitions/count" }
+      },
+      "additionalProperties": false
+    },
+    "problems": {
+      "x-number": 6,
+      "description": "What is wrong at this moment, and what was since the last report that arrived (`ended_s`). Empty: the device looked, and found nothing.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["code", "since_s"],
+        "properties": {
+          "code": { "x-number": 0, "description": "A short, fixed name: the client's, such as `fwd_stall`, or the product's own.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "since_s": { "x-number": 1, "description": "How long ago it began. One that comes and goes began the first time, until a report with its end arrives.", "$ref": "#/definitions/count" },
+          "count": { "x-number": 2, "description": "How often it happened in that time. Left out: once.", "$ref": "#/definitions/count" },
+          "ended_s": { "x-number": 3, "description": "How long ago it ended: it isn't there any more. In each report until one arrives. Left out: it goes on.", "$ref": "#/definitions/count" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "link": {
+      "x-number": 7,
+      "description": "The network connection in use, whatever its kind.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "x-number": 0, "description": "What the device uses now.", "enum": ["ethernet", "cellular", "wifi", "other"], "x-numbers": { "ethernet": 0, "cellular": 1, "wifi": 2, "other": 3 } },
+        "downs": { "x-number": 1, "description": "How often the network was lost altogether. The wait for the first one after a start doesn't count.", "$ref": "#/definitions/count" },
+        "down_s": { "x-number": 2, "description": "For how long in all, the time now included.", "$ref": "#/definitions/count" },
+        "segments": { "x-number": 3, "description": "TCP segments sent with data. Pure acknowledgements are never sent again, so they don't count.", "$ref": "#/definitions/count" },
+        "resent": { "x-number": 4, "description": "TCP segments sent again, also those that open or close a connection. Divided by `segments`, the error rate as the device feels it, for every kind of connection.", "$ref": "#/definitions/count" },
+        "switches": { "x-number": 5, "description": "How often a device with several connections changed between them.", "$ref": "#/definitions/count" }
+      },
+      "additionalProperties": false
+    },
+    "cellular": {
+      "x-number": 8,
+      "description": "The modem, in every device that has one, also while another connection is in use. A signal's strength without its quality misleads: with `rsrp_dbm`, give `sinr_db` if the modem knows it.",
+      "type": "object",
+      "properties": {
+        "tech": { "x-number": 0, "description": "The technology in use now.", "$ref": "#/definitions/tech" },
+        "tech_s": {
+          "x-number": 1,
+          "description": "Seconds with each technology, for those used.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/tech" },
+          "additionalProperties": { "$ref": "#/definitions/count" }
+        },
+        "operator": { "x-number": 2, "description": "The network's code, MCC and MNC.", "type": "string", "pattern": "^[0-9]{5,6}$" },
+        "roaming": { "x-number": 3, "type": "boolean" },
+        "band": { "x-number": 4, "type": "integer", "minimum": 1, "maximum": 1024 },
+        "rsrp_dbm": { "x-number": 5, "description": "Strength: 4G and later. This and the other levels are there only if they were read since the last report that arrived.", "$ref": "#/definitions/level" },
+        "rsrq_db": { "x-number": 6, "$ref": "#/definitions/level" },
+        "sinr_db": { "x-number": 7, "description": "Quality: the signal against interference and noise. Below 0, those are stronger.", "$ref": "#/definitions/level" },
+        "sinr_min_db": { "x-number": 8, "description": "The lowest since the last acknowledged report.", "$ref": "#/definitions/level" },
+        "registrations_lost": { "x-number": 9, "description": "How often the modem lost its registration with the network. A modem that started anew counts in `modem_resets` alone.", "$ref": "#/definitions/count" },
+        "rejects": { "x-number": 10, "description": "How often the network refused the modem, for each cause it gave. At least: a modem refused again and again may say so once.", "$ref": "#/definitions/causes" },
+        "pdp_drops": { "x-number": 11, "description": "How often the PDP context (in 4G, the PDN connection) ended without the device's wish. A modem that started anew counts in `modem_resets` alone.", "$ref": "#/definitions/count" },
+        "pdp_failures": { "x-number": 12, "description": "How often it couldn't be opened.", "$ref": "#/definitions/count" },
+        "pdp_causes": { "x-number": 13, "description": "Of both, how often for each cause. Many modems don't tell it, so the sum may be less.", "$ref": "#/definitions/causes" },
+        "pdp_address": { "x-number": 14, "description": "The kind of address the network gave, not the address. `private`: the operator's address translation is in between, and it forgets silent connections.", "enum": ["public", "private", "ipv6"], "x-numbers": { "public": 0, "private": 1, "ipv6": 2 } },
+        "cell_changes": { "x-number": 15, "$ref": "#/definitions/count" },
+        "modem_resets": { "x-number": 16, "description": "How often the modem started anew: by itself, or because the device made it.", "$ref": "#/definitions/count" },
+        "tx_kb": { "x-number": 17, "description": "Data sent, as the modem counts it, in units of 1,000 bytes, for comparing with the operator's bill.", "$ref": "#/definitions/count" },
+        "rx_kb": { "x-number": 18, "$ref": "#/definitions/count" },
+        "last_loss": {
+          "x-number": 19,
+          "description": "The moment the mobile connection was last lost: a device can't report while it is offline.",
+          "type": "object",
+          "required": ["layer"],
+          "properties": {
+            "layer": { "x-number": 0, "description": "The lowest layer that failed. `modem`: it started anew.", "enum": ["radio", "network", "pdp", "modem"], "x-numbers": { "radio": 0, "network": 1, "pdp": 2, "modem": 3 } },
+            "cause": { "x-number": 1, "$ref": "#/definitions/cause" },
+            "lasted_s": { "x-number": 2, "description": "How long the connection had lasted. Always the same, such as a day: the operator's limit.", "$ref": "#/definitions/count" },
+            "down_s": { "x-number": 3, "description": "How long it then took to be back.", "$ref": "#/definitions/count" },
+            "rsrp_dbm": { "x-number": 4, "$ref": "#/definitions/level" },
+            "sinr_db": { "x-number": 5, "$ref": "#/definitions/level" }
+          },
+          "additionalProperties": false
+        },
+        "rssi_dbm": { "x-number": 20, "description": "Strength in 2G and 3G.", "$ref": "#/definitions/level" },
+        "ber_class": { "x-number": 21, "description": "2G's bit error rate, RXQUAL: 0, the best, to 7.", "type": "integer", "minimum": 0, "maximum": 7 },
+        "repeat_level": { "x-number": 22, "description": "LTE-M's and NB-IoT's coverage enhancement level: from 1 on, messages are repeated, which takes time and battery.", "type": "integer", "minimum": 0, "maximum": 3 }
+      },
+      "x-reserved": [23],
+      "additionalProperties": false
+    },
+    "wifi": {
+      "x-number": 9,
+      "description": "The Wi-Fi, in every device that has it.",
+      "type": "object",
+      "properties": {
+        "rssi_dbm": { "x-number": 0, "$ref": "#/definitions/level" },
+        "snr_db": { "x-number": 1, "description": "Quality: the signal against noise.", "$ref": "#/definitions/level" },
+        "disconnects": { "x-number": 2, "$ref": "#/definitions/count" },
+        "roams": { "x-number": 3, "description": "How often it changed from one access point to another.", "$ref": "#/definitions/count" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+  "additionalProperties": {
+    "description": "A section the application adds: one JSON object, which this schema doesn't describe. It has no number: in CBOR it would keep its name.",
+    "type": "object"
+  },
+  "maxProperties": 16,
+  "definitions": {
+    "count": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "level": { "description": "In dB or dBm, rounded.", "type": "integer", "minimum": -200, "maximum": 100 },
+    "cause": { "description": "3GPP's cause value (TS 24.008, TS 24.301), for a refusal by the network the cause of mobility management, for the PDP context that of session management.", "type": "integer", "minimum": 0, "maximum": 255 },
+    "causes": {
+      "description": "Counts by 3GPP's cause value.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[0-9]{1,3}$" },
+      "additionalProperties": { "$ref": "#/definitions/count" },
+      "maxProperties": 8
+    },
+    "tech": {
+      "enum": ["gsm", "lte_m", "nb_iot", "lte", "umts", "nr"],
+      "x-numbers": { "gsm": 0, "lte_m": 1, "nb_iot": 2, "lte": 3, "umts": 4, "nr": 5 }
+    },
+    "reason": {
+      "enum": ["resolve", "tcp", "tls", "tls_verify", "tls_alert", "identity", "connack_refused", "connack_timeout", "lost", "ping_timeout", "server_disconnect", "refused", "app", "tls_refused", "tls_memory", "tls_record"],
+      "x-numbers": { "resolve": 1, "tcp": 2, "tls": 3, "tls_verify": 4, "tls_alert": 5, "identity": 6, "connack_refused": 7, "connack_timeout": 8, "lost": 9, "ping_timeout": 10, "server_disconnect": 11, "refused": 12, "app": 13, "tls_refused": 14, "tls_memory": 15, "tls_record": 16 }
+    }
+  },
+  "examples": [
+    {
+      "v": 1, "uptime_s": 864000, "interval_s": 3600,
+      "client": { "connects": 2, "connect_failures": 0, "ended": { "lost": 1 }, "connected_s": 863990, "published": 14402, "not_published": 0, "received": 37, "dropped": 0, "gated": 0, "rtt_min_ms": 18, "rtt_max_ms": 41, "ack_max_ms": 120, "longest_step_us": 1800 },
+      "platform": { "free_memory_min": 41200 },
+      "app": { "expected": 14400, "done": 14400 },
+      "problems": [],
+      "link": { "type": "ethernet", "downs": 1, "down_s": 9, "segments": 31200, "resent": 12 }
+    },
+    {
+      "v": 1, "uptime_s": 864000, "interval_s": 3600,
+      "client": { "connects": 4, "connect_failures": 1, "ended": { "resolve": 1, "ping_timeout": 2 }, "connected_s": 863120, "published": 14402, "not_published": 2, "received": 37, "dropped": 0, "gated": 0, "rtt_min_ms": 95, "rtt_max_ms": 2310, "ack_max_ms": 2840, "longest_step_us": 1800 },
+      "platform": { "free_memory_min": 41200 },
+      "app": { "expected": 14400, "done": 14393 },
+      "problems": [ { "code": "sensor_read", "since_s": 5400, "count": 118 }, { "code": "door_open", "since_s": 900, "ended_s": 610 } ],
+      "link": { "type": "cellular", "downs": 3, "down_s": 512, "segments": 31200, "resent": 1870 },
+      "cellular": {
+        "tech": "lte_m", "tech_s": { "lte_m": 861200, "gsm": 2288 }, "operator": "24405", "roaming": false, "band": 20,
+        "rsrp_dbm": -84, "rsrq_db": -17, "sinr_db": -2, "sinr_min_db": -6,
+        "registrations_lost": 1, "rejects": { "15": 2 }, "pdp_drops": 2, "pdp_failures": 0, "pdp_causes": { "36": 2 }, "pdp_address": "private",
+        "cell_changes": 57, "modem_resets": 0, "tx_kb": 3710, "rx_kb": 940,
+        "last_loss": { "layer": "pdp", "cause": 36, "lasted_s": 86400, "down_s": 190, "rsrp_dbm": -86, "sinr_db": -5 }
+      }
+    }
+  ]
+}

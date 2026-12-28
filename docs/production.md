@@ -115,6 +115,9 @@ instead of every minute removes 80% of the telemetry messages. The interval
 is part of the device's configuration, so it can be changed after delivery.
 Several readings in one message, and short retention for raw data, help too.
 
+A health report each hour adds 24 messages a day for each device, held ones too.
+What a product does with them beyond this demo: [health.md](health.md), section 8.
+
 ## 6. Software updates
 
 An update can stop every device at once, so this part needs the most care.

@@ -41,6 +41,7 @@ From the guide's later sections:
 | Hold a device whose configuration isn't what you intend, until it is | `word()` | `test_registration_commands`: `a_released_device_with_an_old_configuration_is_held_until_it_is_right` |
 | Answer a device that asks whether it is still heard | `_check()` | `test_registration_commands`: `a_device_that_asks_whether_we_hear_it_is_answered` |
 | Treat what a device sends as untrusted | [contract.py](../demo/contract.py), and text only in [app.js](../demo/static/app.js) | `test_untrusted`, `tests/browser.py` |
-| **Store the health reports, and alarm on them** | **Not done.** The demo's devices don't send any yet, and the worker passes over one that comes | |
+| Store the health reports, and alarm on them | [health.py](../demo/health.py): three alarms only, and [what it leaves out](health.md) | `test_health`, and `faults.py` with the real client: `a_broken_sensor_is_connected_and_not_working` |
+| Take a report with a field one doesn't know | `check_known()` in [contract.py](../demo/contract.py) | `test_health`: `a_newer_devices_report_is_taken` |
 | **Tell a person when checks stop coming** | **Not done** | |
 | **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm | |

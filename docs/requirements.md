@@ -44,7 +44,7 @@ Each step ends with something that can be shown.
 | **1. One thin path** | A device registers and is held. An operator releases it. Its telemetry appears, and a command gets its reply |
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
-| **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
+| **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), the health report (built, [the design](health.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.
@@ -93,6 +93,15 @@ M: must. S: should.
 | TEL-1 | M | 1 | Telemetry from a released device is stored and shown on a small chart. |
 | TEL-2 | M | 1 | Telemetry has its own tables and its own code interface, so an integrator can send it elsewhere without touching the platform's part. |
 | TEL-3 | M | 1 | Telemetry is deleted after a set time, 7 days by default. |
+
+### The health report
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| HLT-1 | M | 4 | A device's report is checked, stored and shown, also a held device's. It never changes the device's access. |
+| HLT-2 | M | 4 | A device that is connected and does no work, one that reports a problem, and one that stops reporting each raise an alarm. A person closes it. |
+| HLT-3 | M | 4 | A report from a newer device, with names we don't know, is taken. A known one must be right. |
+| HLT-4 | M | 4 | A command makes a device ill and well again. What is simulated says so. |
 
 ### Configuration
 

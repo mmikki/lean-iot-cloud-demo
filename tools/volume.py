@@ -12,12 +12,14 @@ DAY, MONTH, YEAR = 86400, 30 * 86400, 365 * 86400
 
 
 def volumes(devices: int, interval_s: float, payload: int, topic: int, readings: int, commands_day: float,
-            reconnects_day: float, keepalive_s: int, retention_days: float, row: int) -> dict[str, float]:
+            reconnects_day: float, keepalive_s: int, retention_days: float, row: int, health_s: float,
+            report: int) -> dict[str, float]:
     telemetry = devices / interval_s
     # A connection: registration, its answer, the full report, its answer.
     connection = 4 * devices * reconnects_day / DAY
     commands = 2 * devices * commands_day / DAY
-    messages = telemetry + connection + commands
+    health = devices / health_s if health_s else 0
+    messages = telemetry + connection + commands + health
     return {
         "Connections at once": devices,
         "Messages a second, average": messages,
@@ -27,6 +29,8 @@ def volumes(devices: int, interval_s: float, payload: int, topic: int, readings:
         "Readings (rows) a month": telemetry * readings * MONTH,
         f"Stored after {retention_days:g} days, as this demo does, GB":
             telemetry * readings * min(retention_days * DAY, 100 * YEAR) * row / 1e9,
+        "Health reports a month": health * MONTH,
+        f"Health reports stored, the newest {KEPT:,} of each device, GB": devices * KEPT * report / 1e9 if health_s else 0,
         "Connections a second if all return within 5 minutes": devices / 300,
     }
 
@@ -44,14 +48,19 @@ def main() -> None:
     p.add_argument("--retention", type=float, default=7, help="days")
     p.add_argument("--row", type=int, default=ROW,
                    help="bytes stored for each reading, with its indexes, once (measured: docs/limits.md)")
+    p.add_argument("--health", type=float, default=3600, help="seconds between a device's health reports; 0: none")
+    p.add_argument("--report", type=int, default=REPORT,
+                   help="bytes stored for each report (measured: 658, and 1,439 with a modem)")
     a = p.parse_args()
     for name, value in volumes(a.devices, a.interval, a.payload, a.topic, a.readings, a.commands, a.reconnects,
-                               a.keepalive, a.retention, a.row).items():
-        print(f"{name:58} {value:>18,.{1 if value < 100 else 0}f}")
+                               a.keepalive, a.retention, a.row, a.health, a.report).items():
+        print(f"{name:62} {value:>18,.{1 if value < 100 else 0}f}")
     print("\nVolumes only: no copies, backups, retries or service minimums. Not a quote, and not a design.")
 
 
 ROW = 130
+REPORT = 658
+KEPT = 1000         # demo/health.py: KEEP_REPORTS
 
 if __name__ == "__main__":
     main()

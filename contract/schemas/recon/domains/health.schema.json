@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/domains/health.schema.json",
+  "title": "Reconciled domain: health",
+  "description": "The content of the `health` domain, a CBOR map owned by the health report's module (HLT-5), when the product has it: how often the regular report goes (health.schema.json). Applied at once: the new interval counts from the last report. The empty map is the interval that the application configured, an hour unless it says otherwise. Outside the limits, or with any other setting, the content is invalid for the device (RCN-8). Reports about a problem that begins or ends don't wait for it.",
+  "type": "object",
+  "properties": {
+    "interval_s": { "type": "integer", "minimum": 300, "maximum": 86400 }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {},
+    { "interval_s": 900 }
+  ]
+}

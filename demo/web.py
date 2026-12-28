@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import itertools
 import logging
 import os
 import secrets
@@ -31,6 +32,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config_store import from_json
+from .health import since
 from .publish import VERSION, number
 
 log = logging.getLogger("web")
@@ -206,7 +208,7 @@ def get_request(db, ident: int) -> dict:
     return row
 
 
-DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, "
+DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, d.health, "
           "(SELECT left(r.body->'app'->>'version', 32) FROM platform.registration r WHERE r.id = d.registration) AS version, "
           "(SELECT left(r.body->'platform'->>'model', 64) FROM platform.registration r WHERE r.id = d.registration) AS model, "
           "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
@@ -442,6 +444,16 @@ def app() -> FastAPI:
                               "ORDER BY span DESC, received_at DESC LIMIT %s",
                               (minutes * 60 / points, serial, name, since, points)).fetchall()
         return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
+
+    @api.get(f"{v}/devices/{{serial}}/health-reports")
+    def list_health_reports(who: Who, serial: Serial, limit: Limit = 20) -> list[dict]:
+        with database() as db:
+            the_device(db, serial)
+            rows = db.execute("SELECT received_at, body FROM telemetry.health_report WHERE serial = %s "
+                              "ORDER BY id DESC LIMIT %s", (serial, limit + 1)).fetchall()
+        reports = [(r["received_at"], r["body"]) for r in rows]
+        return [{"received_at": new[0], "body": new[1], **since(old, new)}
+                for new, old in itertools.zip_longest(reports, reports[1:])][:limit]
 
     @api.get(f"{v}/releases")
     def list_releases(who: Who, limit: Limit = 50) -> list[dict]:

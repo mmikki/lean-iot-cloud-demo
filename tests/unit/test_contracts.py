@@ -44,7 +44,7 @@ def test_everything_listens_on_this_computer_only():
 
 def test_the_duty_table_names_tests_that_exist():
     """EVD-2"""
-    tests = "".join(p.read_text() for p in (ROOT / "tests/system").glob("test_*.py"))
+    tests = "".join(p.read_text() for p in (ROOT / "tests/system").glob("*.py"))
     named = re.findall(r"`([a-z_]+)`", "".join(line.rsplit("|", 2)[1] for line in
                                               (ROOT / "docs/duties.md").read_text().splitlines() if line.startswith("|")))
     assert len(named) > 20

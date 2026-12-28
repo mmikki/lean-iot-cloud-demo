@@ -169,10 +169,10 @@ def device(cloud):
     expected=False, the factory told of it."""
     made = []
 
-    def make(serial, expected=True, start=True, tls=None):
+    def make(serial, expected=True, start=True, tls=None, more=()):
         if expected:
             cloud.db.execute("INSERT INTO platform.device (serial, expected) VALUES (%s, true) ON CONFLICT DO NOTHING", (serial,))
-        d = ModelDevice(serial, tls or signed(serial))
+        d = ModelDevice(serial, tls or signed(serial), more=more)
         made.append(d)
         if start:
             d.start()

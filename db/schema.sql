@@ -43,6 +43,7 @@ CREATE TABLE platform.device (
     access_at     timestamptz NOT NULL DEFAULT now(),
     online        boolean NOT NULL DEFAULT false,
     seen_at       timestamptz,
+    health        text CHECK (health IN ('well', 'problem', 'not_working', 'silent')),     -- NULL: it never told
     -- The newest registration's: what the device is, and its build's limits.
     registration  bigint,
     config_limits jsonb,
@@ -365,6 +366,14 @@ CREATE TABLE telemetry.reading (
 CREATE INDEX reading_by_device ON telemetry.reading (serial, name, received_at DESC);
 CREATE INDEX reading_by_age ON telemetry.reading USING brin (received_at);
 
+CREATE TABLE telemetry.health_report (      -- docs/health.md
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    serial      text NOT NULL,
+    received_at timestamptz NOT NULL,
+    body        jsonb NOT NULL              -- as the device sent it: untrusted
+);
+CREATE INDEX health_report_by_device ON telemetry.health_report (serial, id DESC);
+
 -- --- The broker's rules --------------------------------------------------------------
 -- EMQX asks this at each publish and subscription (broker/emqx.conf). What it
 -- doesn't answer is denied. `zone` is the listener's, which the client can't
@@ -427,7 +436,7 @@ GRANT UPDATE (passed) ON platform.rollout_device TO demo_worker;
 GRANT UPDATE (applied) ON platform.rollout_decision TO demo_worker;
 GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_at, again_for), DELETE,
     UPDATE (state, attempts, next_try_at, sent_at, finished_at) ON platform.maintenance_order TO demo_worker;
-GRANT INSERT, DELETE ON telemetry.reading TO demo_worker;
+GRANT INSERT, DELETE ON telemetry.reading, telemetry.health_report TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
 GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;

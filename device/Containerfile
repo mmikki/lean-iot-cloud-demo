@@ -50,7 +50,7 @@ COPY --from=build /src/build/release/iotc-ref /usr/local/bin/iotc-ref
 COPY --from=build /src/LICENSE /usr/local/share/doc/lean-c-iot-client/LICENSE
 COPY --from=build /src/poc/config-reconciliation /usr/local/share/lean-c-iot-client/poc
 COPY --from=build /src/api/schemas /usr/local/share/lean-c-iot-client/schemas
-COPY --from=build /src/tests/firmware/area.py /usr/local/lib/demo/
+COPY --from=build /src/tests/firmware/area.py /src/tests/system/modem.py /usr/local/lib/demo/
 COPY factory.py run_devices.py /usr/local/lib/demo/
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 CMD ["python3", "/usr/local/lib/demo/run_devices.py"]

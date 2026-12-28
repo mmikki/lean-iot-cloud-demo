@@ -109,10 +109,70 @@ function alarms(serial) {
   ]), "None"));
 }
 
+const HEALTH = { well: ["good", "Well"], problem: ["bad", "Problems"], not_working: ["bad", "Not working"], silent: ["bad", "Silent"] };
+// Of a device that is away, it is only what it said last.
+const healthState = (d) => (d.health ? state(d.online ? HEALTH[d.health][0] : "", HEALTH[d.health][1]) : el("span", { class: "quiet" }, "Tells nothing"));
+const UNTOLD = () => el("span", { class: "quiet" }, "not told");
+const told = (v, text) => (v === undefined || v === null ? UNTOLD() : text(v));
+const times = (n) => (n === 0 ? "never" : n === 1 ? "once" : `${n} times`);
+function lasting(s) {
+  const [d, h, m] = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`;
+}
+const counts = (o, name) => Object.entries(o || {}).map(([k, n]) => `${name(k)} ${n}×`).join(", ");
+// Rules of thumb for 4G, not limits: docs/health.md, section 6.
+const strength = (dbm) => state(...(dbm >= -90 ? ["good", "strong"] : dbm >= -105 ? ["warn", "fair"] : ["bad", "weak"]));
+const noise = (db) => state(...(db >= 10 ? ["good", "clean"] : db >= 0 ? ["warn", "some noise"] : ["bad", "the noise is stronger"]));
+const LAYER = { radio: "the radio", network: "the registration with the network", pdp: "the data connection", modem: "the modem, which started anew" };
+
+const workDone = (r, d) => (r.work ? `${r.work.done} of ${r.work.expected}`
+  : d && d.access === "limited" ? el("span", { class: "quiet" }, "none: a held device's telemetry is off") : UNTOLD());
+
+function health() {
+  return part("Health", ([d, reports]) => {
+    if (!reports.length) return el("p", { class: "quiet" }, d.health === "silent" ? "It could report, and hasn't" : "It has sent no health report");
+    const [r] = reports, b = r.body, c = b.client, first = r.restarted || reports.length === 1;
+    const rows = [
+      ["Work done", el("td", {}, workDone(r, d), r.work ? el("span", { class: "quiet" }, first ? " since its start" : " since the report before") : null)],
+      ["Problems", el("td", {}, ...(b.problems.length ? b.problems.map((p) => el("div", {}, state(p.ended_s === undefined ? "bad" : "", p.code.replaceAll("_", " ")),
+        ` began ${lasting(p.since_s)} before the report${p.count > 1 ? `, came ${times(p.count)}` : ""}, and ${p.ended_s === undefined ? "goes on" : `ended ${lasting(p.ended_s)} before it`}`))
+        : ["None"]))],
+      ["Running for", lasting(b.uptime_s)],
+      ["Connections", `${c.connects} tried, ${c.connect_failures} failed. Ended: ${counts(c.ended, (k) => k.replaceAll("_", " ")) || "none"}`],
+      ["Round trip to the broker", c.rtt_max_ms === undefined ? UNTOLD() : `${c.rtt_min_ms === undefined ? "" : `${c.rtt_min_ms} to `}${c.rtt_max_ms} ms`],
+      ["Longest wait for a message's answer", told(c.ack_max_ms, (v) => `${v} ms`)],
+      ["Least free memory", told((b.platform || {}).free_memory_min, (v) => `${Math.round(v / 1024)} KB`)],
+      ["Network", b.link ? el("td", {}, told(b.link.type, (v) => v), b.link.downs === undefined ? "" : `, lost ${times(b.link.downs)}`,
+        b.link.segments ? `, ${(((b.link.resent || 0) / b.link.segments) * 100).toFixed(1)} % sent again` : "") : UNTOLD()],
+    ];
+    const m = b.cellular, loss = m && m.last_loss;
+    const modem = m ? [el("h3", {}, "Modem ", el("span", { class: "quiet" }, "(simulated: no device of this demo has a real one)")),
+      table(["", "As the device says"], [
+        ["Signal's strength", el("td", {}, told(m.rsrp_dbm, (v) => `${v} dBm `), m.rsrp_dbm === undefined ? null : strength(m.rsrp_dbm))],
+        ["Signal against noise", el("td", {}, told(m.sinr_db, (v) => `${v} dB `), m.sinr_db === undefined ? null : noise(m.sinr_db),
+          m.sinr_min_db === undefined ? null : ` · lowest ${m.sinr_min_db} dB`)],
+        ["Data connection ended by the network", el("td", {}, told(m.pdp_drops, times), counts(m.pdp_causes, (k) => `, cause ${k}`))],
+        ["Registration lost", told(m.registrations_lost, times)],
+        ["Modem started anew", told(m.modem_resets, times)],
+        ["Last loss", loss ? `It was ${LAYER[loss.layer] || "in a layer not told"}${loss.cause === undefined ? "" : `, cause ${loss.cause}`}${
+          loss.lasted_s === undefined ? "" : `, after ${lasting(loss.lasted_s)}`}${loss.down_s === undefined ? "" : `. Back after ${lasting(loss.down_s)}`}` : "none told"],
+      ], "")] : [];
+    return [
+      el("p", {}, healthState(d), ` · last report ${time(r.received_at)} · `, el("span", { class: "quiet" },
+        `the next by ${time(new Date(r.received_at).getTime() + b.interval_s * 1000)}, or sooner if a problem begins or ends`)),
+      table(["", "As the device says"], rows, ""), ...modem,
+      el("details", {}, el("summary", {}, `The newest reports (${reports.length})`), table(["When", "Work done", "Problems", "Running for"], reports.map((x) => [
+        when(x.received_at), workDone(x), x.body.problems.map((p) => p.code + (p.ended_s === undefined ? "" : " (over)")).join(", ") || "none",
+        lasting(x.body.uptime_s) + (x.restarted ? ", restarted" : "")]), "")),
+      el("details", {}, el("summary", {}, "The newest, as the device sent it"), el("code", {}, JSON.stringify(b, null, 2))),
+    ];
+  });
+}
+
 function devicesPage() {
-  const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Software", "Last heard", "Alarms"], devices.map((d) => [
+  const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Health", "Software", "Last heard", "Alarms"], devices.map((d) => [
     el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), d.expected ? null : el("span", { class: "quiet" }, " unknown to the factory")),
-    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), d.version || "", when(d.seen_at), d.alarms || "",
+    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), healthState(d), d.version || "", when(d.seen_at), d.alarms || "",
   ]), "No devices"));
   const open = alarms(null);
   page("Devices", [open, list], async () => {
@@ -222,11 +282,11 @@ function devicePage(serial) {
   telemetry.node.insertBefore(el("div", { class: "row" }, minutes, metric), telemetry.node.lastChild);
 
   const config = configuration(path, can);
-  const open = alarms(serial);
-  page(serial, [open, now, telemetry, commands, config, software, reg], async () => {
-    const [d, c, k, o, f, t, a] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
-      api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200")]);
-    now.show(d); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
+  const open = alarms(serial), how = health();
+  page(serial, [open, now, how, telemetry, commands, config, software, reg], async () => {
+    const [d, c, k, o, f, t, a, h] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
+      api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200"), api("GET", `${path}/health-reports?limit=20`)]);
+    now.show(d); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
     open.show(a.filter((x) => x.serial === serial));
     for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
   });

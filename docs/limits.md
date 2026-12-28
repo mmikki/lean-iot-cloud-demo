@@ -19,6 +19,8 @@ three readings, and each rate ran for 5 seconds, once.
   it gone on, messages would have been lost, as telemetry is sent at QoS 0.
 - **A reading takes 130 bytes of storage** with its indexes. So a message
   with three readings, some 50 bytes when sent, takes 390.
+- **A health report takes 658 bytes, and 1,439 with a modem,** with its index:
+  measured on 2026-12-28 with 50,000 of each. So a device's newest 1,000 take 0.7 to 1.4 MB.
 
 **Don't size a product from this.** It says nothing about many connections,
 long runs, a full disk, or everyone reconnecting at once, and ten devices

@@ -14,6 +14,8 @@ HOSTILE = {
     "a NUL": ("register", b'{"v": 1, "req": "\\u0000"}'),
     "against the schema": ("register", b'{"v": 1}'),
     "not a number": ("telemetry", b'{"temp_mc": NaN}'),
+    "a number past all": ("telemetry", b'{"temp_mc": 1e999}'),
+    "half a character": ("telemetry", b'{"\\ud800": 1}'),
     "text as a number": ("telemetry", b'{"temp_mc": "20"}'),
     "too many numbers": ("telemetry", json.dumps({f"n{i}": i for i in range(17)}).encode()),
     "a huge number": ("telemetry", b'{"temp_mc": 1' + b"0" * 400 + b"}"),

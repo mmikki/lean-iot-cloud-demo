@@ -37,6 +37,9 @@ podman run -d --init --name ${p}_tests --network ${p}_inside \
     -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
+# A volume without a name would stay behind after ./demo.sh reset: compose.yaml must name each that an image asks for.
+unnamed=$(podman ps -aq --filter name="^${p}_" | xargs podman inspect --format '{{$c := .Name}}{{range .Mounts}}{{if eq .Type "volume"}}{{$c}} {{.Name}} {{.Destination}}{{"\n"}}{{end}}{{end}}' | grep -E ' [0-9a-f]{64} ' || true)
+[ -z "$unnamed" ] || { echo "FAILED  volumes without a name:"; echo "$unnamed"; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
 start unit py tests/unit
 releases() {

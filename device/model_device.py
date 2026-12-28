@@ -9,6 +9,7 @@ what a real one wouldn't. FOR DEMONSTRATION ONLY.
 """
 
 import json
+import logging
 import os
 import queue
 import secrets
@@ -26,6 +27,7 @@ from device import Device
 from recon import LicensingServer, licence_verifier
 
 EDIT = Path("/tmp/edit")
+log = logging.getLogger("model")
 
 # The model knows no such domain. A test gives it one, to be a device that could report its health.
 recon.schema("health", 1, {"interval_s": (int, False)})
@@ -70,11 +72,13 @@ class ModelDevice:
 
     def _connected(self, client, _userdata, _flags, reason, _properties) -> None:
         self.connections.put(reason.value)
+        log.info("connected: %s", reason)
         if not reason.is_failure:
             client.subscribe(f"c2d/{self.serial}/#", 1)
 
     def _gone(self, reason: int) -> None:
         self.ends.put(reason)
+        log.info("disconnected: reason %s", reason)
         with self.lock:
             self.answer = None
             self.core.disconnect()
@@ -111,6 +115,7 @@ class ModelDevice:
         with self.lock:
             if kind == "register/ack":
                 self.answer = json.loads(message.payload)["result"]
+                log.info("the registration's answer: %s", self.answer)
                 self.core.answered()
                 self.on_answer(self.answer)
             elif kind == "check/ack":
@@ -129,6 +134,8 @@ class ModelDevice:
         self.commands.put(command)
         if self.reply_to_commands and self.answer == "stored":
             self.publish("reply", {"id": command["id"], "do": command.get("do"), "model": True})
+        else:
+            log.info("command %s gets no reply: the registration's answer is %s", command.get("id"), self.answer)
 
     def edit(self, domain: str, content: dict) -> str:
         """What a technician does on site, with a licence for it."""
@@ -159,6 +166,7 @@ def tls_context(ca: str, cert: str, key: str) -> ssl.SSLContext:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     secret = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
     tls = tls_context(secret / "platform-ca.pem", secret / "model.pem", secret / "model.key")
     d = ModelDevice((secret / "serial").read_text(), tls)

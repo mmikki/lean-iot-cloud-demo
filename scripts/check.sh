@@ -12,7 +12,7 @@ python=docker.io/library/python:3.13-slim
 step_lint() {
     for f in *.sh scripts/*.sh experiments/*.sh tools/*.sh; do sh -n "$f"; done
     podman run --rm -v "$PWD:/work:ro,z" -w /work $python \
-        sh -c 'pip install -q --root-user-action=ignore --disable-pip-version-check ruff==0.15.0 && ruff check --no-cache .'
+        sh -c 'pip install -q --root-user-action=ignore --disable-pip-version-check ruff==0.17.8 && ruff check --no-cache .'
 }
 
 step_tests() {

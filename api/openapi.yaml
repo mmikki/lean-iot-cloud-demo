@@ -286,6 +286,19 @@ paths:
               then: { required: [content] }
       responses: *asked
 
+  /devices/{serial}/health-reports:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    get:
+      tags: [telemetry]
+      operationId: listHealthReports
+      summary: How the device says it is, newest first
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { description: Its reports, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/HealthReport' } } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '404': { $ref: '#/components/responses/Error' }
+
   /devices/{serial}/telemetry:
     parameters: [{ $ref: '#/components/parameters/Serial' }]
     get:
@@ -475,7 +488,7 @@ components:
         expires_at: { $ref: '#/components/schemas/Time' }
     Device:
       type: object
-      required: [serial, expected, access, access_reason, access_at, online, seen_at, version, model, alarms]
+      required: [serial, expected, access, access_reason, access_at, online, seen_at, health, version, model, alarms]
       properties:
         serial: { $ref: '#/components/schemas/Serial' }
         expected: { type: boolean, description: 'false: the factory never told us of it' }
@@ -484,6 +497,9 @@ components:
         access_at: { $ref: '#/components/schemas/Time' }
         online: { type: boolean }
         seen_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        health:
+          enum: [well, problem, not_working, silent, null]
+          description: "As its last health report says. silent: none came for two intervals and more, though it is connected. null: it never sent one"
         version: { type: [string, 'null'], description: 'Of its software, as its newest registration says: untrusted' }
         model: { type: [string, 'null'], description: 'As its newest registration says: untrusted' }
         alarms: { type: integer, description: How many are open }
@@ -504,6 +520,20 @@ components:
                     received_at: { $ref: '#/components/schemas/Time' }
                     answer: { enum: [stored, hold, refused] }
                     answered_at: { $ref: '#/components/schemas/Time' }
+    HealthReport:
+      type: object
+      required: [received_at, body, restarted, work]
+      properties:
+        received_at: { $ref: '#/components/schemas/Time' }
+        body: { type: object, description: 'As the device sent it, checked against contract/schemas/health.schema.json: untrusted. A newer device may send names that the schema doesn''t have' }
+        restarted: { type: boolean, description: It has restarted since the report before, so its counters began again }
+        work:
+          description: "Since the report before, or since its start. null: the report has none"
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [expected, done]
+              properties: { expected: { type: integer, minimum: 0 }, done: { type: integer, minimum: 0 } }
     Release:
       type: object
       required: [version, model, added_at, counter, shuts_out_older, files]
@@ -631,7 +661,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, rollout_stopped, update_failed, restart_failed] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

@@ -72,6 +72,7 @@ what that means for production.
 | A-12 | The worker waits for the database and connects again by itself. The broker keeps what it hasn't acknowledged | Podman starts no container while one it depends on is stopped, so the worker stayed dead after the database came back | Ending, and leaving the restart to the container engine |
 | A-13 | The database, the broker and the web part have fixed addresses, listed in every part's hosts file, and fixed hardware addresses. With Podman, the parts' network has no name server | A name lookup nobody answers takes 20 seconds, which no other timeout covers. Podman 4.9, as in Ubuntu 24.04, leaves lookups unanswered after a part starts or stops, and one part after another stood still. With a new hardware address at each start, the others went on sending to the old one for up to 45 seconds | Shorter lookups in our own code, which leaves out EMQX, and doesn't help when no answer comes for longer |
 | A-14 | The emulated boards have a name server of their own, which knows the same list | The firmware has no hosts file. It also looks up no name without a dot, so the broker is `emqx.internal` too | An address in place of the name, which the certificate would have to hold |
+| A-15 | A health report is checked by the client's schema, except that new names are taken | Devices are updated at different times than the cloud. A strict check would lose the report of just the newest ones | Refusing what the schema doesn't have, as for the other messages |
 
 ## 3. A device's first connection
 

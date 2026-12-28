@@ -42,7 +42,13 @@ passwords. Every key and password is made new for your installation.
 6. Under **Firmware**, start a rollout of 1.2.0 to `FW-0002` and `FW-0003`, one of them first. It
    stops there, and the other one never gets the bad version. **End** it, make 1.3.0 without
    `--broken`, and roll that out to all three.
-7. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
+7. See a device that is **connected and does nothing**. Release `DEMO-0002`, and as the operator set
+   its `health` domain to `{"interval_s": 300}`: a report every 5 minutes instead of every hour. Then
+   run `./demo.sh break DEMO-0002 sensor`. Within about a minute there are alarms, though it is still
+   connected. `./demo.sh repair DEMO-0002` makes it well, and
+   `./demo.sh break DEMO-0002 modem` gives it a simulated modem with a strong signal and a bad connection.
+   If the first report came too soon to show it all, the next one does, or run the command again.
+8. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 
 `DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a
@@ -62,6 +68,7 @@ installation of their own.
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
 | [docs/software-updates.md](docs/software-updates.md) | How devices get new software, and what stops a bad version |
+| [docs/health.md](docs/health.md) | How a device tells how it is, and what raises an alarm |
 | [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |
 | [docs/limits.md](docs/limits.md) | What the demo takes, measured |
 | [docs/licences.md](docs/licences.md) | Every component and its licence |

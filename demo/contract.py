@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from referencing import Registry, Resource
 SCHEMAS = Path(__file__).resolve().parents[1] / "contract/schemas"
 SERIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", re.ASCII)
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}", re.ASCII)
+
+NEW_NAME = re.compile(r"[a-z0-9_]{1,32}", re.ASCII)
 
 
 class Invalid(ValueError):
@@ -50,6 +53,21 @@ def check(name: str, message) -> None:
         raise Invalid(f"{name}: {error.message[:200]}")
 
 
+def check_known(name: str, message) -> None:
+    """As check(), but a newer device may send names that we don't know
+    (docs/health.md, section 3): they pass, if they look like names. What we
+    know must be right."""
+    for error in _validator(name).iter_errors(message):
+        if error.validator == "additionalProperties" and error.validator_value is False:
+            new = error.instance.keys() - error.schema["properties"].keys()
+        elif "propertyNames" in error.absolute_schema_path and error.absolute_path:
+            new = {error.instance}
+        else:
+            raise Invalid(f"{name}: {error.message[:200]}")
+        if not all(NEW_NAME.fullmatch(n) for n in new):
+            raise Invalid(f"{name}: {error.message[:200]}")
+
+
 def read_json(payload: bytes, limit: int = 8192) -> dict:
     """A JSON object from a device: small, and with no numbers that JSON
     doesn't have or text that PostgreSQL can't keep."""
@@ -58,8 +76,12 @@ def read_json(payload: bytes, limit: int = 8192) -> dict:
 
     def no(constant):
         raise Invalid(f"{constant} is no JSON number")
+
+    def number(text):
+        return value if math.isfinite(value := float(text)) else no("a number past all")
     try:
-        message = json.loads(payload.decode("utf-8"), parse_constant=no)
+        message = json.loads(payload.decode("utf-8"), parse_constant=no, parse_float=number)
+        json.dumps(message, ensure_ascii=False).encode()        # half a character, as "\\ud800", has no bytes
     except Invalid:
         raise
     except (ValueError, RecursionError) as e:

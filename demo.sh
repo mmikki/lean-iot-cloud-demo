@@ -3,6 +3,8 @@
 #   ./demo.sh up         build what is missing, start, and print how to sign in
 #   ./demo.sh passwords  print the operators' passwords again
 #   ./demo.sh local-edit [30]  a technician changes MODEL-0001's interval on site
+#   ./demo.sh break DEMO-0002 sensor|modem   a fault, for the health report
+#   ./demo.sh repair DEMO-0002
 #   ./demo.sh release 1.1.0 [--security-fix] [--broken]
 #                        sign new firmware and give it to the cloud
 #   ./demo.sh logs [part]
@@ -99,6 +101,7 @@ up)
     ;;
 passwords) passwords ;;
 local-edit) compose exec -T model python device/model_device.py edit "${2:-30}" ;;
+break | repair) compose exec -T devices python3 /usr/local/lib/demo/run_devices.py "$@" ;;
 release)
     shift
     compose --profile once run --rm --no-deps -T maker release "$@"
@@ -107,5 +110,5 @@ release)
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down; networks ;;
 reset) compose --profile once down -v; networks ;;
-*) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

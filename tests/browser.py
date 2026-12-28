@@ -63,10 +63,16 @@ def main() -> None:
         operator.locator(".chart svg").hover()
         expect(operator.locator(".chart .tip")).to_contain_text("°C")
 
+        # What it told since it was started, and what another never tells.
+        expect(operator.locator("main")).to_contain_text("Round trip to the broker", timeout=90000)
+        expect(operator.locator("main")).to_contain_text("last report")
+
         operator.screenshot(path=SHOTS / "device-dark.png")
+        operator.locator("section", has=operator.get_by_role("heading", name="Health")).screenshot(path=SHOTS / "health.png")
         releaser.screenshot(path=SHOTS / "device-light.png")
         releaser.goto(URL + "/#/")
         expect(releaser.get_by_role("heading", name="Devices", level=1)).to_be_visible()
+        expect(releaser.locator("tr", has_text="MODEL-0001").last).to_contain_text("Tells nothing")
         releaser.wait_for_timeout(500)
         releaser.screenshot(path=SHOTS / "devices.png")
         maintainer = session("maintainer")

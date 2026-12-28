@@ -19,7 +19,7 @@ header .name { font-weight: 600; color: var(--ink); text-decoration: none; }
 nav a { margin-right: 12px; }
 #who { margin-left: auto; color: var(--ink-2); }
 main { max-width: 1100px; margin: 0 auto; padding: 20px; }
-h1 { font-size: 22px; margin: 0 0 16px; } h2 { font-size: 16px; margin: 0 0 10px; }
+h1 { font-size: 22px; margin: 0 0 16px; } h2 { font-size: 16px; margin: 0 0 10px; } h3 { font-size: 15px; margin: 16px 0 6px; }
 section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 500; color: var(--ink-2); font-size: 13px; }
@@ -29,7 +29,7 @@ td.time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .quiet { color: var(--ink-2); }
 .state::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--axis); }
 .state.good::before { background: var(--good); } .state.warn::before { background: var(--warning); } .state.bad::before { background: var(--critical); }
-button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); cursor: pointer; }
+button { font: inherit; white-space: nowrap; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); cursor: pointer; }
 button:hover:enabled { border-color: var(--accent); } button:disabled { opacity: .45; cursor: default; }
 input, select, textarea { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); }
 textarea, code { font: 13px/1.45 ui-monospace, monospace; } textarea { width: 100%; }

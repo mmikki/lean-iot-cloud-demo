@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from . import config_store
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
+from .health import Health, configured
 from .maintenance import Orders, piece
 from .rollout import Rollouts
 from .telemetry import TelemetrySink, readings
@@ -69,6 +70,7 @@ def audit(db: Connection, actor: str, action: str, serial: str | None, **detail)
 class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
+        self.health = Health(db, alarm, self._health_interval)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
@@ -92,6 +94,9 @@ class Handlers:
                 if rest == "fw/get":
                     answer = piece(self.db, serial, payload)
                     return [Send(*answer)] if answer else []
+                if rest == "health":
+                    self.health.report(serial, payload, self.now())
+                    return []
                 if access != "released":
                     return []       # the broker refuses these; one may have been on its way
                 if rest in ("telemetry", "event"):
@@ -247,6 +252,12 @@ class Handlers:
                             "(SELECT registration FROM platform.device WHERE serial = %s)", (serial,))
         return cloud.sends(serial) + self.tell_if_stored(serial)
 
+    def _health_interval(self, serial: str) -> int:
+        with self.db.transaction():
+            self._lock_only(serial)
+            cloud = self._cloud(serial).cloud
+            return configured(cloud.devices[serial], cloud.contents)
+
     def _domains(self, serial: str) -> set[str]:
         return {d for d, in self.db.execute("SELECT domain FROM platform.config_domain WHERE serial = %s", (serial,))}
 
@@ -311,6 +322,7 @@ class Handlers:
             "AND r.received_at < now() - make_interval(secs => %s) AND r.body->'config'->>'model' = 'recon' "
             "AND NOT r.config_known "
             "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (NO_REPORT_S,))
+        self.health.silent()
 
     # --- Who comes and goes ---------------------------------------------------------------
 

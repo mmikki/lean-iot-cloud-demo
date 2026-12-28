@@ -21,17 +21,22 @@ from pathlib import Path
 
 import dcbor
 import paho.mqtt.client as mqtt
+import recon
 from device import Device
 from recon import LicensingServer, licence_verifier
 
 EDIT = Path("/tmp/edit")
 
+# The model knows no such domain. A test gives it one, to be a device that could report its health.
+recon.schema("health", 1, {"interval_s": (int, False)})
+
 
 class ModelDevice:
-    def __init__(self, serial: str, tls: ssl.SSLContext, host="emqx", port=8883):
+    def __init__(self, serial: str, tls: ssl.SSLContext, host="emqx", port=8883, more: tuple[str, ...] = ()):
         self.serial = serial
         self.licences = LicensingServer()
-        self.core = Device(serial, {"telemetry": 1, "mqtt": 1, "debug": 1}, licence_verifier(self.licences.public))
+        self.core = Device(serial, dict.fromkeys(("telemetry", "mqtt", "debug", *more), 1),
+                           licence_verifier(self.licences.public))
         self.core.manufacture(None)
         self.life = secrets.randbits(32) | 1
         self.lock = threading.RLock()

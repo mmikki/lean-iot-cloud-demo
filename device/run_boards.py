@@ -24,7 +24,7 @@ HOME, FIRMWARE = Path("/boards"), Path("/firmware")
 RUN = Path(area.__file__).with_name("qemu_run.py")
 # The firmware's settings (app/freertos/iotc_ref_fw.c).
 CHIP_FILE, HOST, PORT, CA, TOKEN, KEY, PIN = 15, 16, 17, 18, 19, 20, 21
-SESSION_EXPIRY, MODEL, REGISTER, REG_ACK_TIMEOUT, UNIX_TIME, FLASH_FILE, IO = 25, 33, 34, 35, 36, 37, 39
+SESSION_EXPIRY, MODEL, REGISTER, REG_ACK_TIMEOUT, UNIX_TIME, FLASH_FILE, IO, HEALTH = 25, 33, 34, 35, 36, 37, 39, 50
 
 stopping = threading.Event()
 running: dict[str, subprocess.Popen] = {}
@@ -34,7 +34,7 @@ def settings(home: Path) -> list[tuple[int, bytes | str | int]]:
     return [(area.SEED, secrets.token_bytes(32)), (HOST, os.environ.get("BROKER_HOST", "emqx.internal")), (PORT, 8883),
             (CA, (HOME / "platform-ca.der").read_bytes()), (TOKEN, home.name), (KEY, "idevid"),
             (PIN, (home / "pin").read_text()), (SESSION_EXPIRY, 3600), (MODEL, "demo-firmware"), (REGISTER, 1),
-            (REG_ACK_TIMEOUT, 2000), (UNIX_TIME, int(time.time())), (IO, 1),
+            (REG_ACK_TIMEOUT, 2000), (UNIX_TIME, int(time.time())), (IO, 1), (HEALTH, 1),
             (CHIP_FILE, str(home / "state/chip.bin")), (FLASH_FILE, str(home / "state/store.bin"))]
 
 

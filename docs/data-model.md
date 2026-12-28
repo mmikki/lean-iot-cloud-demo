@@ -13,7 +13,7 @@ page says what they mean and why they are so.
 | Schema | Holds | Read and written by |
 |---|---|---|
 | `platform` | Devices, what is decided about them, and who decided | The worker and the web part |
-| `telemetry` | Readings | The worker writes, the web part reads |
+| `telemetry` | Readings and health reports | The worker writes, the web part reads |
 | `broker` | One function: what may this client do? | EMQX, and nothing else |
 
 `telemetry` doesn't refer to `platform`. The serial number is the only link,
@@ -65,7 +65,8 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
-who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life; and `telemetry.reading`.
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
+([health.md](health.md)). `device.health` is what the newest one says in one word.
 
 ## 3. A device's access
 

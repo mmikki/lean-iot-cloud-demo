@@ -118,8 +118,8 @@ faults are made by a command that starts the device anew with the fault:
 | `modem` | -84 dBm and yet a bad connection, data connections that the operator ended, and the last loss with its layer |
 
 **Sometimes the first report comes too soon** to show it all, as the client picks a
-random moment within that minute. Then the next one does, after an interval. So
-the walk-through sets the interval to 5 minutes first.
+random moment within that minute. Then the next one does, after an interval, or one runs the
+command again: the device starts anew each time. So the walk-through sets the interval to 5 minutes first.
 
 **The modem is simulated,** with the client's own test program, and the page says
 so. It shows what a report looks like. It proves nothing about real modems.

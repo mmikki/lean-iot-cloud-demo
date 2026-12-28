@@ -40,7 +40,7 @@ def main() -> None:
     p.add_argument("--readings", type=int, default=3, help="readings in a message")
     p.add_argument("--commands", type=float, default=1, help="commands a day to each device")
     p.add_argument("--reconnects", type=float, default=2, help="connections a day of each device")
-    p.add_argument("--keepalive", type=int, default=60, help="seconds")
+    p.add_argument("--keepalive", type=int, default=300, help="seconds (the client's reference applications')")
     p.add_argument("--retention", type=float, default=7, help="days")
     p.add_argument("--row", type=int, default=ROW,
                    help="bytes stored for each reading, with its indexes, once (measured: docs/limits.md)")

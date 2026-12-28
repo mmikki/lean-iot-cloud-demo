@@ -37,6 +37,16 @@ def test_a_device_cant_skip_its_release(cloud, device):
     assert cloud.one("SELECT count(*) FROM telemetry.reading WHERE serial = %s", d.serial) == 0
 
 
+def test_a_held_device_may_say_how_it_is(cloud, device):
+    """The health report's topic, and no more: only the telemetry after it is refused."""
+    d = device("T-HEALTH-1")
+    assert d.answer == "hold"
+    d.publish("health", {"v": 1})
+    d.publish("telemetry", {"temp_mc": 1})
+    alarm = until(lambda: cloud.alarms(d.serial).get("refused_publish"))
+    assert alarm["count"] == 1 and "telemetry" in alarm["detail"]
+
+
 def test_a_device_cant_speak_for_another(cloud, device):
     liar, victim = device("T-LIAR-1"), device("T-VICTIM-1")
     for x in (liar, victim):

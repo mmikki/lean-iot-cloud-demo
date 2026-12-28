@@ -81,7 +81,7 @@ def test_not_permitted(as_role, role, sql):
 def test_what_each_needs_is_permitted(as_role):
     assert as_role("demo_worker", "UPDATE platform.device SET access = 'released' WHERE serial = 'SN-9'") == 1
     assert len(as_role("demo_emqx", "SELECT * FROM broker.rules('devices', 'SN-9')")) == 2
-    assert len(as_role("demo_emqx", "SELECT * FROM broker.rules('devices', 'never-seen')")) == 4
+    assert len(as_role("demo_emqx", "SELECT * FROM broker.rules('devices', 'never-seen')")) == 5
     assert as_role("demo_web", "SELECT password_hash FROM platform.operator WHERE name = 'olli'") == [("x",)]
     assert as_role("demo_worker", "SELECT name, can_release FROM platform.operator WHERE name = 'rita'") == [("rita", True)]
 

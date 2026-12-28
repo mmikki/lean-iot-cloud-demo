@@ -10,7 +10,7 @@
       "properties": {
         "default": { "$ref": "#/definitions/level" }
       },
-      "propertyNames": { "enum": ["default", "core", "identity", "reg", "fwd", "pal", "recon"] },
+      "propertyNames": { "enum": ["default", "core", "identity", "reg", "fwd", "pal", "recon", "health"] },
       "additionalProperties": { "$ref": "#/definitions/level" }
     }
   },

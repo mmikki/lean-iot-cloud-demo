@@ -13,6 +13,7 @@ place is given.
 | Acknowledge a registration only after storing it | [handlers.py](../demo/handlers.py): `message()` returns what to send, and the worker sends it after the commit | `test_registration_commands`: `a_resent_registration_is_stored_once_and_answered_again` |
 | Handle a resent registration idempotently | `_register()`, and a unique index | The same test |
 | Keep every device limited until released | `device.access`, read by `broker.rules()` | `test_access`: `a_device_cant_skip_its_release` |
+| Allow the health report's topic in the limited policy before a device sends one | `broker.rules()` | `test_access`: `a_held_device_may_say_how_it_is` |
 | Releasing takes more authority than configuring | Two operator rights, checked by the web part, the database and the worker | `test_api`: `each_operator_only_what_they_may`. `experiments/test_schema.py` |
 | Send a device away at the broker | [requests.py](../demo/requests.py): `_block()` | `test_access`: `shut_out_and_let_in_again` |
 | Acknowledge a report only after storing it | `_config()`, as for registrations | The proof of concept's scenarios, `experiments/poc.sh` |
@@ -40,5 +41,6 @@ From the guide's later sections:
 | Hold a device whose configuration isn't what you intend, until it is | `word()` | `test_registration_commands`: `a_released_device_with_an_old_configuration_is_held_until_it_is_right` |
 | Answer a device that asks whether it is still heard | `_check()` | `test_registration_commands`: `a_device_that_asks_whether_we_hear_it_is_answered` |
 | Treat what a device sends as untrusted | [contract.py](../demo/contract.py), and text only in [app.js](../demo/static/app.js) | `test_untrusted`, `tests/browser.py` |
+| **Store the health reports, and alarm on them** | **Not done.** The demo's devices don't send any yet, and the worker passes over one that comes | |
 | **Tell a person when checks stop coming** | **Not done** | |
 | **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm | |

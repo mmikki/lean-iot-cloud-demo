@@ -73,3 +73,11 @@ installation of their own.
 | [docs/limits.md](docs/limits.md) | What the demo takes, measured |
 | [docs/licences.md](docs/licences.md) | Every component and its licence |
 | [docs/production.md](docs/production.md) | What an integrator must decide before production |
+
+## Related projects
+
+| Project | What it is |
+|---|---|
+| [lean-c-iot-client](https://github.com/mmikki/lean-c-iot-client) | The client in the device. The `DEMO-…` and `FW-…` devices run it |
+| [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) | A reference MQTT server for the client, in Rust with PostgreSQL: an alternative to a broker such as EMQX. Early, and not for production |
+| [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | Tests embedded applications from the outside. The client's system tests run on it |

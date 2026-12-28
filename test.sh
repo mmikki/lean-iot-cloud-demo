@@ -93,6 +93,6 @@ start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; finish
 
 podman ps -a > $out/containers.log 2>&1 || true
-for part in web db worker emqx boards; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
+for part in web db worker emqx boards model; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 [ $failed = 0 ] && echo "All passed." || { echo "Logs: $out"; exit 1; }

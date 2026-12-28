@@ -20,5 +20,7 @@ Only the latest commit of the default branch. Fixes go there.
 
 ## The components it uses
 
-Their versions are fixed: [requirements.lock](requirements.lock) and the images in the Containerfiles. The client is pinned to one of
-its releases, in [device/Containerfile](device/Containerfile). Dependabot proposes updates to the GitHub Actions that the checks use.
+The Python packages are fixed in [requirements.lock](requirements.lock), the client to one of its releases in
+[device/Containerfile](device/Containerfile), and EMQX to a version in [compose.yaml](compose.yaml). The images of Python, Debian and
+PostgreSQL are fixed to a major or minor version only, so an image pulled later can be a newer one. Dependabot
+proposes updates to the GitHub Actions that the checks use.

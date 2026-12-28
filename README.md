@@ -81,3 +81,4 @@ installation of their own.
 | [lean-c-iot-client](https://github.com/mmikki/lean-c-iot-client) | The client in the device. The `DEMO-…` and `FW-…` devices run it |
 | [lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) | A reference MQTT server for the client, in Rust with PostgreSQL: an alternative to a broker such as EMQX. Early, and not for production |
 | [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | Tests embedded applications from the outside. The client's system tests run on it |
+| [tls-handshake-lab](https://github.com/mmikki/tls-handshake-lab) | Learn TLS by running real handshakes and seeing inside them |

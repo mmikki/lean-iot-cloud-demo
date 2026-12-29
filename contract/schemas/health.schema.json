@@ -69,7 +69,7 @@
         "type": "object",
         "required": ["code", "since_s"],
         "properties": {
-          "code": { "x-number": 0, "description": "A short, fixed name: the client's, such as `fwd_stall`, or the product's own.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "code": { "x-number": 0, "description": "A short, fixed name: the client's, such as `publish_limit`, or the product's own.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
           "since_s": { "x-number": 1, "description": "How long ago it began. One that comes and goes began the first time, until a report with its end arrives.", "$ref": "#/definitions/count" },
           "count": { "x-number": 2, "description": "How often it happened in that time. Left out: once.", "$ref": "#/definitions/count" },
           "ended_s": { "x-number": 3, "description": "How long ago it ended: it isn't there any more. In each report until one arrives. Left out: it goes on.", "$ref": "#/definitions/count" }

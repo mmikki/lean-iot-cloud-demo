@@ -2,7 +2,7 @@
 when it ends, as a service manager would: exit code 3 is the application
 asking for a restart.
 
-    run_devices.py break DEMO-0002 sensor|modem      docs/health.md, section 5
+    run_devices.py break DEMO-0002 sensor|modem|flood      docs/health.md, section 5
     run_devices.py repair DEMO-0002
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 from modem import Modem
 
 HOME = Path(os.environ.get("DEMO_DEVICES_DIR", "/devices"))
-FAULTS = ("sensor", "modem")
+FAULTS = ("sensor", "modem", "flood")
 stopping = threading.Event()
 running: dict[str, subprocess.Popen] = {}
 
@@ -89,6 +89,10 @@ def device(home: Path) -> None:
         with noisy_modem() if has[0] == "modem" else contextlib.nullcontext([]) as more:
             if has[0] == "sensor":
                 more = ["--io-fail-every", "1"]
+            if has[0] == "flood":
+                # iotc-ref can't publish without end. So its limit is made as small as
+                # it goes, and its telemetry is the flood: a message, and a byte, a second.
+                more = ["--publish-limit", "1,1"]
             p = subprocess.Popen(command + more, env={**os.environ, "SOFTHSM2_CONF": str(home / "softhsm2.conf")},
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             running[serial] = p
@@ -141,4 +145,4 @@ if __name__ == "__main__":
         case ["repair", serial]:
             print(change(serial, ""))
         case _:
-            raise SystemExit("break DEMO-0002 sensor|modem, or repair DEMO-0002")
+            raise SystemExit("break DEMO-0002 sensor|modem|flood, or repair DEMO-0002")

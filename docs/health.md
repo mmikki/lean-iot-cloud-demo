@@ -18,9 +18,9 @@ Three things are easy to see:
 3. A held device that still tells how it is. It is often the one in trouble.
 
 What a report contains, and why, is in the client's
-[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.7.0/docs/health-report.md).
+[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.8.0/docs/health-report.md).
 What the cloud should do with it is in its
-[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.7.0/docs/cloud-guide.md),
+[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.8.0/docs/cloud-guide.md),
 section 5. lean-iot-gateway's
 [page about it](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/health.md)
 has the costs and the reasons.
@@ -109,6 +109,7 @@ faults are made by a command that starts the device anew with the fault:
 ```
 ./demo.sh break DEMO-0002 sensor    its temperature sensor fails from now on
 ./demo.sh break DEMO-0002 modem     it has a modem, with a strong signal and much noise
+./demo.sh break DEMO-0002 flood     it publishes more than its own limit allows
 ./demo.sh repair DEMO-0002
 ```
 
@@ -116,10 +117,15 @@ faults are made by a command that starts the device anew with the fault:
 |---|---|
 | `sensor`, on a released device | Usually within a minute: **connected, and not working.** Two alarms, `not_working` and `problem` |
 | `modem` | -84 dBm and yet a bad connection, data connections that the operator ended, and the last loss with its layer |
+| `flood`, on a released device | The problem `publish_limit`, and the alarm `problem`. It stays connected, and the messages over the limit are never sent |
 
 **Sometimes the first report comes too soon** to show it all, as the client picks a
 random moment within that minute. Then the next one does, after an interval, or one runs the
 command again: the device starts anew each time. So the walk-through sets the interval to 5 minutes first.
+
+**The flood is a small one.** Since release 0.8.0 the client limits what its application
+publishes, by default to 10 messages and 32 KB a second. The reference application can't
+publish that much. So the fault makes the limit tiny instead, and the usual telemetry is over it.
 
 **The modem is simulated,** with the client's own test program, and the page says
 so. It shows what a report looks like. It proves nothing about real modems.

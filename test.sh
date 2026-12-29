@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -52,7 +52,7 @@ releases() {
     echo "three releases, and four refused"
 }
 start releases releases
-for t in names health real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names health quiet real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -85,7 +85,11 @@ finish
 # After the browser: its update must still be under way when the worker is killed.
 start before_restart py tests/system/restart.py -m before; finish
 podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
-start worker_killed py tests/system/restart.py -m after -rP; finish
+start worker_killed py tests/system/restart.py -m after -rP; start checks py tests/system/quiet.py -m before; finish
+podman stop -t 1 ${p}_devices_1 >/dev/null
+start gone py tests/system/quiet.py -m away; finish
+podman start ${p}_devices_1 >/dev/null
+start heard_again py tests/system/quiet.py -m back; finish
 # A device's last messages, which the broker never acknowledges: it stands
 # still while they are sent, and then it is gone. Not after the database was
 # stopped: the broker refuses every publish then, and a device that loses its

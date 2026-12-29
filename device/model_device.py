@@ -82,6 +82,7 @@ class ModelDevice:
         with self.lock:
             self.answer = None
             self.core.disconnect()
+            self.core.out.clear()
 
     def _begin(self) -> None:
         with self.lock:
@@ -100,15 +101,21 @@ class ModelDevice:
                 "platform": {"model": "python-model"}, "config": {"model": "recon", **config}, **changed}
 
     def _flush(self) -> None:
+        """The registration alone, until it is answered: as the real client. If it
+        is lost, and the full report behind it arrives, the cloud takes the report
+        for the connection before, and waits for one that never comes."""
+        waiting = []
         for kind, message in self.core.out:
             if kind == "register":
                 self.registered_as = self.registration(message["config"])
                 self.publish("register", self.registered_as)
+            elif self.answer not in ("stored", "hold"):
+                waiting.append((kind, message))
             else:
                 if kind in ("state", "audit"):
                     message = {**message, "life": self.life}
                 self.publish(f"cfg/{kind}", dcbor.encode(message))
-        self.core.out.clear()
+        self.core.out[:] = waiting
 
     def _message(self, _client, _userdata, message) -> None:
         kind = message.topic.split("/", 2)[2]
@@ -117,6 +124,7 @@ class ModelDevice:
                 self.answer = json.loads(message.payload)["result"]
                 log.info("the registration's answer: %s", self.answer)
                 self.core.answered()
+                self._flush()
                 self.on_answer(self.answer)
             elif kind == "check/ack":
                 self.checked = json.loads(message.payload)
@@ -155,7 +163,7 @@ class ModelDevice:
         with self.lock:
             if self.core.online and self.answer is None:
                 self.publish("register", self.registered_as)
-            if self.core.resend():
+            elif self.answer != "refused" and self.core.resend():
                 self._flush()
 
 

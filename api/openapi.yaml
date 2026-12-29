@@ -127,6 +127,65 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
 
+  /batches:
+    get:
+      tags: [access]
+      operationId: listBatches
+      summary: The access of many devices changed at a pace, the newest first
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { description: Batches, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Batch' } } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [access]
+      operationId: changeMany
+      summary: Release, hold, shut out or let in again many devices, at a pace
+      description: |
+        The same rights as for one. **`hold` and `block` count for all of them
+        within a few seconds;** the pace is that at which their connections
+        end, so that they don't all come back at once. `release` and `unblock`
+        take one device after another. If anything else is asked for a device
+        after the batch, that counts. One that fails doesn't stop the others.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reason, devices]
+              additionalProperties: false
+              properties:
+                action: { enum: [release, hold, block, unblock] }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+                devices: { type: array, minItems: 1, maxItems: 200, uniqueItems: true, items: { $ref: '#/components/schemas/Serial' }, description: 'In this order' }
+                per_second: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '202': &batch { description: 'The batch, before the worker has gone on with it', content: { application/json: { schema: { $ref: '#/components/schemas/Batch' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /batches/{id}/end:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    post:
+      tags: [access]
+      operationId: endBatch
+      summary: No more devices are released, or let in again
+      description: |
+        Needs `release`. `hold` and `block` can't be ended: they count for all
+        the devices from the beginning. To undo one, release the devices, or
+        let them in again.
+      responses:
+        '202': *batch
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
   /requests/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     get:
@@ -579,6 +638,33 @@ components:
         attempts: { type: integer }
         answer: { type: [object, 'null'], description: 'As the device sent it: untrusted' }
         answered_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+    Batch:
+      type: object
+      required: [id, action, reason, per_second, created_by, created_at, state, ended_by, finished_at, devices]
+      properties:
+        id: { type: integer }
+        action: { enum: [release, hold, block, unblock] }
+        reason: { type: string }
+        per_second: { type: integer }
+        created_by: { type: string }
+        created_at: { $ref: '#/components/schemas/Time' }
+        state:
+          enum: [waiting, told, going, done, ended]
+          description: |
+            `told`: the devices to hold or shut out are told to be quiet.
+            `going`: for those, the rules have changed for all, and their
+            connections end one after another.
+        ended_by: { type: [string, 'null'] }
+        finished_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        devices:
+          type: array
+          items:
+            type: object
+            required: [serial, state, result]
+            properties:
+              serial: { $ref: '#/components/schemas/Serial' }
+              state: { enum: [waiting, done, failed, skipped] }
+              result: { type: [string, 'null'], description: 'Why it failed, or was skipped' }
     Rollout:
       type: object
       required: [id, version, no_way_back, first, at_once, created_by, created_at, run_by, state, why, finished_at, devices]

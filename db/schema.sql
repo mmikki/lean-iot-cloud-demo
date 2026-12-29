@@ -41,6 +41,8 @@ CREATE TABLE platform.device (
     access        platform.access NOT NULL DEFAULT 'limited',
     access_reason text NOT NULL DEFAULT 'new',
     access_at     timestamptz NOT NULL DEFAULT now(),
+    -- When that was asked for: the newest word wins, also over an older one that is carried out later.
+    access_asked  timestamptz NOT NULL DEFAULT now(),
     online        boolean NOT NULL DEFAULT false,
     seen_at       timestamptz,
     away_at       timestamptz,              -- since when it isn't connected. NULL: it is, or it never was
@@ -95,6 +97,34 @@ CREATE TABLE platform.request (
 );
 CREATE INDEX request_waiting ON platform.request (id) WHERE state = 'waiting';
 
+-- The same for many devices, at a pace (demo/batches.py).
+CREATE TABLE platform.batch (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    action      platform.request_kind NOT NULL CHECK (action IN ('release', 'hold', 'block', 'unblock')),
+    reason      text NOT NULL,
+    per_second  integer NOT NULL CHECK (per_second > 0),
+    created_by  text NOT NULL REFERENCES platform.operator,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    -- `told` is only to hold or to shut out: to be quiet. Then `going`: the rules are narrower, and the connections end.
+    state       text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'told', 'going', 'done', 'ended')),
+    stage_at    timestamptz NOT NULL DEFAULT now(),     -- since when it is told, or going
+    ended_by    text REFERENCES platform.operator,
+    finished_at timestamptz,
+    CHECK ((finished_at IS NULL) = (state IN ('waiting', 'told', 'going'))),
+    -- A hold counts for all from its beginning: to undo it is to release them.
+    CHECK (ended_by IS NULL OR action IN ('release', 'unblock'))
+);
+CREATE TABLE platform.batch_device (
+    batch    bigint NOT NULL REFERENCES platform.batch ON DELETE CASCADE,
+    serial   platform.serial NOT NULL REFERENCES platform.device,
+    position integer NOT NULL,
+    state    text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'done', 'failed', 'skipped')),
+    result   text,
+    done_at  timestamptz,
+    PRIMARY KEY (batch, serial),
+    UNIQUE (batch, position)
+);
+
 CREATE TABLE platform.command (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     serial       platform.serial NOT NULL REFERENCES platform.device,
@@ -123,6 +153,10 @@ BEGIN
         asks := NEW.requested_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
         allowed := CASE WHEN NEW.kind IN ('release', 'block', 'unblock') THEN who.can_release ELSE who.can_operate END;
+    ELSIF TG_TABLE_NAME = 'batch' THEN
+        asks := CASE WHEN TG_OP = 'INSERT' THEN NEW.created_by ELSE NEW.ended_by END;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := CASE WHEN NEW.action = 'hold' THEN who.can_operate ELSE who.can_release END;
     ELSIF TG_TABLE_NAME = 'rollout_decision' THEN
         asks := NEW.decided_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
@@ -138,6 +172,8 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER authority BEFORE INSERT ON platform.request
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+CREATE TRIGGER authority BEFORE INSERT OR UPDATE OF ended_by ON platform.batch
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
 CREATE TRIGGER authority BEFORE INSERT ON platform.command
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
@@ -444,6 +480,8 @@ GRANT DELETE ON platform.config_domain TO demo_worker;
 GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_worker;
 GRANT DELETE ON platform.registration, platform.presence, platform.command, platform.alarm TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
+GRANT UPDATE (state, stage_at, finished_at), DELETE ON platform.batch TO demo_worker;
+GRANT UPDATE (state, result, done_at) ON platform.batch_device TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
 GRANT UPDATE (state, why, run_by, finished_at), DELETE ON platform.rollout TO demo_worker;
 GRANT UPDATE (passed) ON platform.rollout_device TO demo_worker;
@@ -453,6 +491,8 @@ GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_a
 GRANT INSERT, DELETE ON telemetry.reading, telemetry.health_report TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
+GRANT INSERT (action, reason, per_second, created_by), UPDATE (ended_by) ON platform.batch TO demo_web;
+GRANT INSERT (batch, serial, position) ON platform.batch_device TO demo_web;
 GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;
 -- Restarts only: an update is a rollout, and its orders are the worker's.
 GRANT INSERT (kind, serial, created_by, expires_at) ON platform.maintenance_order TO demo_web;

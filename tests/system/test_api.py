@@ -55,8 +55,9 @@ def test_bad_input_is_refused(cloud):
 
 def test_what_was_done_is_in_the_audit(cloud):
     """OPS-2"""
-    cloud.change("DEMO-0003", "hold", "for the audit")
-    a = cloud.operator("GET", "/audit?serial=DEMO-0003&limit=1")[1][0]
+    cloud.db.execute("INSERT INTO platform.device (serial, expected) VALUES ('T-AUDIT-1', true) ON CONFLICT DO NOTHING")
+    cloud.change("T-AUDIT-1", "hold", "for the audit")
+    a = cloud.operator("GET", "/audit?serial=T-AUDIT-1&limit=1")[1][0]
     assert (a["actor"], a["action"], a["detail"]["reason"]) == ("operator", "hold_done", "for the audit")
 
 

@@ -86,7 +86,19 @@ class NewOrder(Body):
     expires_in_s: int = Field(3600, ge=1, le=604800)
 
 
+def once_each(body):
+    if len(set(body.devices)) != len(body.devices):
+        raise ValueError("a device is there twice")
+    return body
+
+
 SerialText = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")]
+
+
+class NewBatch(AccessChange):
+    devices: Annotated[list[SerialText], Field(min_length=1, max_length=200)]
+    per_second: int = Field(5, ge=1, le=100)
+    _once_each = model_validator(mode="after")(once_each)
 
 
 class NewRollout(Body):
@@ -97,11 +109,7 @@ class NewRollout(Body):
     no_way_back: bool = False
     expires_in_s: int = Field(3600, ge=1, le=604800)
 
-    @model_validator(mode="after")
-    def _once_each(self):
-        if len(set(self.devices)) != len(self.devices):
-            raise ValueError("a device is there twice")
-        return self
+    _once_each = model_validator(mode="after")(once_each)
 
 
 def connect():
@@ -221,6 +229,9 @@ ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, r.created
            "(SELECT o.state FROM platform.maintenance_order o WHERE o.rollout = r.id AND o.serial = p.serial "
            "ORDER BY o.created_at DESC LIMIT 1)) ORDER BY p.position) FROM platform.rollout_device p WHERE p.rollout = r.id) "
            "AS devices FROM platform.rollout r ")
+BATCH = ("SELECT b.id, b.action, b.reason, b.per_second, b.created_by, b.created_at, b.state, b.ended_by, b.finished_at, "
+         "(SELECT json_agg(json_build_object('serial', p.serial, 'state', p.state, 'result', p.result) ORDER BY p.position) "
+         "FROM platform.batch_device p WHERE p.batch = b.id) AS devices FROM platform.batch b ")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -355,6 +366,39 @@ def app() -> FastAPI:
             db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
                        (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex})))
             return row
+
+    @api.get(f"{v}/batches")
+    def list_batches(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(BATCH + "ORDER BY b.id DESC LIMIT %s", (limit,)).fetchall()
+
+    @api.post(f"{v}/batches", status_code=202)
+    def change_many(who: Who, body: NewBatch) -> dict:
+        may(who, "operate" if body.action == "hold" else "release")
+        with database() as db:
+            for serial in body.devices:
+                the_device(db, serial)
+            ident = db.execute("INSERT INTO platform.batch (action, reason, per_second, created_by) VALUES (%s, %s, %s, %s) "
+                               "RETURNING id", (body.action, body.reason, body.per_second, who["name"])).fetchone()["id"]
+            for n, serial in enumerate(body.devices):
+                db.execute("INSERT INTO platform.batch_device (batch, serial, position) VALUES (%s, %s, %s)", (ident, serial, n))
+            db.execute("INSERT INTO platform.audit (actor, action, detail) VALUES (%s, 'batch_ordered', %s)",
+                       (who["name"], Jsonb({"batch": ident, **body.model_dump()})))
+            return db.execute(BATCH + "WHERE b.id = %s", (ident,)).fetchone()
+
+    @api.post(f"{v}/batches/{{ident}}/end", status_code=202)
+    def end_batch(who: Who, ident: Ident) -> dict:
+        may(who, "release")
+        with database() as db:
+            row = db.execute(BATCH + "WHERE b.id = %s", (ident,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "No such batch")
+            if row["action"] in ("hold", "block"):
+                raise HTTPException(409, "It counts for all its devices already. To undo it, release them or let them in again")
+            if row["finished_at"] or row["ended_by"]:
+                raise HTTPException(409, "It is over already")
+            db.execute("UPDATE platform.batch SET ended_by = %s WHERE id = %s AND finished_at IS NULL", (who["name"], ident))
+            return db.execute(BATCH + "WHERE b.id = %s", (ident,)).fetchone()
 
     @api.get(f"{v}/rollouts")
     def list_rollouts(who: Who, limit: Limit = 50) -> list[dict]:

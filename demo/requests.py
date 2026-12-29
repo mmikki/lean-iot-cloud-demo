@@ -5,6 +5,7 @@ operator's rights, changed."""
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from psycopg import Connection
 
@@ -13,6 +14,8 @@ from .contract import SERIAL
 from .handlers import FIRST_CONFIG, Handlers, Send, audit, database_away, valid_domain
 
 NEEDS_RELEASE = {"release", "block", "unblock"}
+ACCESS = NEEDS_RELEASE | {"hold"}
+NEWER = "Something else was asked for it since"
 
 
 log = logging.getLogger("requests")
@@ -28,16 +31,26 @@ class Requests:
 
     def next(self) -> list[Send] | None:
         """The oldest waiting request; None if there is none."""
-        row = self.db.execute("SELECT id, kind, serial, args, requested_by FROM platform.request "
+        row = self.db.execute("SELECT id, kind, serial, args, requested_by, requested_at FROM platform.request "
                               "WHERE state = 'waiting' ORDER BY id LIMIT 1").fetchone()
         if row is None:
             return None
-        ident, kind, serial, args, who = row
+        ident, kind, serial, args, who, asked = row
+        sends, state, result = self.carry_out(kind, serial, args, who, asked, request=ident)
+        self.db.execute("UPDATE platform.request SET state = %s, result = %s, finished_at = now() WHERE id = %s",
+                        (state, result, ident))
+        return sends
+
+    def carry_out(self, kind: str, serial: str, args: dict, who: str, asked: datetime,
+                  **asked_in) -> tuple[list[Send], str, str | None]:
+        """What to send, `done` or `failed`, and why it failed."""
         sends, state, result = [], "done", None
         try:
             with self.db.transaction():
-                self._check_authority(kind, who)
+                self.check_authority(kind, who)
                 access = self.handlers._lock_only(serial)
+                if kind in ACCESS:
+                    self._newest(serial, asked)
                 sends, after = getattr(self, f"_{kind}")(serial, access, args, who)
             # The rules are changed, and count from now on. What the broker
             # does besides comes after: if it fails, the operator is told
@@ -51,19 +64,27 @@ class Requests:
             if database_away(e):
                 raise
             if not isinstance(e, Refused):
-                log.exception("request %s", ident)
+                log.exception("%s %s", kind, asked_in)
                 e = "It failed inside the worker: see its log"
             sends, state, result = [], "failed", str(e)
-        with self.db.transaction():
-            self.db.execute("UPDATE platform.request SET state = %s, result = %s, finished_at = now() WHERE id = %s",
-                            (state, result, ident))
-            audit(self.db, who, f"{kind}_{state}", serial, request=ident, **args, **({"why": result} if result else {}))
-        return sends
+        audit(self.db, who, f"{kind}_{state}", serial, **asked_in, **args, **({"why": result} if result else {}))
+        return sends, state, result
 
-    def _check_authority(self, kind: str, who: str) -> None:
+    def after_narrowing(self, kind: str, serial: str) -> None:
+        """What the broker does besides the rules, to hold a device or to shut it out."""
+        if kind == "block":
+            self.broker.shut_out(serial)
+        self.broker.end_session(serial)
+
+    def check_authority(self, kind: str, who: str) -> None:
         row = self.db.execute("SELECT can_operate, can_release FROM platform.operator WHERE name = %s", (who,)).fetchone()
         if row is None or not row[kind in NEEDS_RELEASE]:
             raise Refused(f"{who} may not do this")
+
+    def _newest(self, serial: str, asked: datetime) -> None:
+        if not self.db.execute("UPDATE platform.device SET access_asked = %s WHERE serial = %s AND access_asked <= %s "
+                               "RETURNING 1", (asked, serial, asked)).fetchone():
+            raise Refused(NEWER)
 
     def _access(self, serial: str, access: str, reason: str) -> None:
         self.db.execute("UPDATE platform.device SET access = %s, access_reason = %s, access_at = now() WHERE serial = %s",
@@ -85,12 +106,12 @@ class Requests:
         if access == "blocked":
             raise Refused("It is shut out, which is more than held")
         self._access(serial, "limited", args["reason"])
-        self._registration_ends(serial)
+        self.registration_ends(serial)
         return [], (self.broker.end_session,)
 
     def _block(self, serial, access, args, who):
         self._access(serial, "blocked", args["reason"])
-        self._registration_ends(serial)
+        self.registration_ends(serial)
         return [], (self.broker.shut_out, self.broker.end_session)
 
     def _unblock(self, serial, access, args, who):
@@ -99,7 +120,7 @@ class Requests:
         self._access(serial, "limited", args["reason"])
         return [], (self.broker.let_in,)
 
-    def _registration_ends(self, serial: str) -> None:
+    def registration_ends(self, serial: str) -> None:
         """No command goes on the strength of a registration from before."""
         self.db.execute("UPDATE platform.registration r SET answer = 'hold', answered_at = now() FROM platform.device d "
                         "WHERE d.registration = r.id AND d.serial = %s AND r.answer = 'stored'", (serial,))
@@ -148,7 +169,11 @@ class Requests:
         """The broker's ban list is a copy of the database, which wins."""
         want = {s for s, in self.db.execute("SELECT serial FROM platform.device WHERE access = 'blocked'")}
         have = self.broker.shut_out_now()
-        for serial in want - have:
+        # Those in a batch have their turn (demo/batches.py): here they would all lose their connection at once.
+        in_a_batch = {s for s, in self.db.execute("SELECT p.serial FROM platform.batch_device p "
+                                                  "JOIN platform.batch b ON b.id = p.batch "
+                                                  "WHERE p.state = 'waiting' AND b.action = 'block'")}
+        for serial in want - have - in_a_batch:
             self.broker.shut_out(serial)
             self.broker.end_session(serial)
         for serial in have - want:

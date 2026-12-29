@@ -27,3 +27,9 @@ is listed under "Unreleased", and so is each move to a new release of
   such a check twice a day. **An existing installation must be made anew,** as the
   database has new columns: `./demo.sh reset`, which deletes its keys and its
   data, `./demo.sh images` and `./demo.sh up`.
+- **Batches:** up to 200 devices are held, released, shut out or let in again
+  together, at a pace, on the new page **Batches** and with `POST /batches`. A
+  hold counts for all of them within seconds, and their connections end a few a
+  second. This too needs an installation made anew, once for both.
+- An older request for a device's access no longer overrides a newer one that
+  was carried out before it.

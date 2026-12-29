@@ -18,3 +18,5 @@ is listed under "Unreleased", and so is each move to a new release of
   a new version, made with `./demo.sh release`.
 - `./demo.sh break DEMO-0002 flood`: a device that publishes more than its own
   limit allows, and says so in its health report.
+- `MODEL-0001` no longer stays held after a reconnect if its registration was
+  lost on the way: it sends its configuration only once that is answered.

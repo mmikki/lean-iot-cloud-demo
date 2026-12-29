@@ -36,6 +36,28 @@ def test_a_released_device_with_an_old_configuration_is_held_until_it_is_right(c
     assert answers[0] == ("hold", False) and answers[-1] == ("stored", True)
 
 
+def test_a_device_whose_registration_was_lost_is_stored_all_the_same(cloud, device):
+    """At QoS 0 any message may be lost, such as when the broker is just back and the worker isn't. Found by restart.py."""
+    d = device("T-REG-LOST")
+    cloud.released(d.serial)
+    until(lambda: d.answer == "stored")
+    d.stop()
+    until(lambda: not cloud.operator("GET", f"/devices/{d.serial}")[1]["online"])
+    publish, lost = d.publish, []
+
+    def loses_one(rest, payload, qos=0):
+        if rest == "register" and not lost:
+            lost.append(payload)
+        else:
+            publish(rest, payload, qos)
+    d.publish = loses_one
+    d.start()
+    until(lambda: lost)
+    time.sleep(1)       # what it sent besides has arrived
+    d.resend()          # its timer
+    until(lambda: d.answer == "stored")
+
+
 def test_a_device_in_step_is_stored_at_once(cloud, device):
     d = device("T-SYNC-OK")
     cloud.released(d.serial)

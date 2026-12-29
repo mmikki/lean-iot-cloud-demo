@@ -746,8 +746,8 @@ components:
       required: [id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by]
       properties:
         id: { type: integer }
-        serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, quiet, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health] }
+        serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself' }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

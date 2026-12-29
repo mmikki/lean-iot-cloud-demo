@@ -33,3 +33,12 @@ is listed under "Unreleased", and so is each move to a new release of
   second. This too needs an installation made anew, once for both.
 - An older request for a device's access no longer overrides a newer one that
   was carried out before it.
+- **The broker's and the worker's certificates live for 30 days,** not a year,
+  and are renewed by themselves after 20, each time with a new key. The devices
+  stay connected. A late renewal is the alarm `certificate`, and
+  `./demo.sh renew` renews at once. For an existing installation,
+  `./demo.sh down`, `./demo.sh images` and `./demo.sh up` are enough for this
+  change: its old keys for these two are deleted, as they would be good for a
+  year. The commit before this one can't use it after that.
+- `MODEL-0001` has a certificate for ten years, as the other devices do. In an
+  existing installation it still has one for a year.

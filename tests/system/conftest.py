@@ -152,10 +152,14 @@ def cloud():
     return Cloud()
 
 
+def authority(ca):
+    return (ser.load_pem_private_key((CA / f"{ca}.key").read_bytes(), None),
+            x509.load_pem_x509_certificate((CA / f"{ca}.pem").read_bytes()))
+
+
 def signed(name, ca="manufacturer"):
     """A certificate for any name, as whoever has that CA's key could make."""
-    issuer = (ser.load_pem_private_key((CA / f"{ca}.key").read_bytes(), None),
-              x509.load_pem_x509_certificate((CA / f"{ca}.pem").read_bytes()))
+    issuer = authority(ca)
     key = ec.generate_private_key(ec.SECP256R1())
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "c").write_bytes(certificate(name, key.public_key(), issuer).public_bytes(ser.Encoding.PEM))

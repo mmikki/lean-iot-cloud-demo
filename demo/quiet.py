@@ -24,6 +24,12 @@ IS_QUIET = """
     ORDER BY d.serial"""
 
 
+def over(db: Connection, serials: list[str], kind: str, how: str) -> None:
+    db.execute("UPDATE platform.alarm SET detail = left('Over, ' || %s || '. It was: ' || detail, 500) "
+               "WHERE serial = ANY(%s) AND kind = %s AND closed_at IS NULL AND NOT starts_with(detail, 'Over, ')",
+               (how, serials, kind))
+
+
 class Quiet:
     def __init__(self, db: Connection, alarm):
         self.db, self.alarm = db, alarm
@@ -55,6 +61,4 @@ class Quiet:
             "AND greatest(d.check_at, r.received_at) > d.quiet_at RETURNING d.serial::text")]
         if not self.db.execute("SELECT EXISTS (SELECT 1 FROM platform.device WHERE quiet_at IS NOT NULL)").fetchone()[0]:
             back.append(FLEET)
-        self.db.execute("UPDATE platform.alarm SET detail = left('Over, heard again. It was: ' || detail, 500) "
-                        "WHERE serial = ANY(%s) AND kind = 'quiet' AND closed_at IS NULL "
-                        "AND NOT starts_with(detail, 'Over, ')", (back,))
+        over(self.db, back, "quiet", "heard again")

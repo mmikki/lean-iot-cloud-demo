@@ -7,8 +7,10 @@ Each directory under /out is a volume of its own, for one part alone:
   ca       both CAs' keys, for the tests' extra devices; nothing else mounts it
   db       PostgreSQL's administrator's password
   setup    what db/setup.py needs: all database passwords, the operators', the devices' names
-  emqx     the broker's certificate, both CAs, its database password, the worker's API key
-  worker   the worker's certificate, the platform's CA, its passwords
+  emqx     both CAs, the broker's database password, the worker's API key
+  worker   the platform's CA, its passwords
+  tls      a volume in each: ca, the platform CA's key, for the renewer alone; broker and worker, their certificates with
+           their keys, which the renewer makes (renewer.py)
   web      its database password
   devices  each device's token, and the platform's CA
   model    the model device's key and certificate (model_device.py)
@@ -37,6 +39,11 @@ MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
          "boards": 10007, "publisher": 10008, "ca": 0}
 PEM = ser.Encoding.PEM
+# The firmware's network stack looks up no name without a dot, so the broker has one with.
+SERVER_NAMES = ("emqx", "emqx.internal")
+RENEWER = 10009
+# Without it, as in lean-iot-gateway's tests, the broker's and the worker's first certificates are made here, and the only ones.
+RENEWED = os.environ.get("DEMO_RENEWER") == "yes"
 
 
 def certificate(name: str, public_key, issuer, *, ca=False, server=(), days=365) -> x509.Certificate:
@@ -124,11 +131,28 @@ def board(directory: Path, serial: str, issuer) -> None:
         (area.TOKEN_CERT, area.token_object(label, cert.public_bytes(ser.Encoding.DER)))]))
 
 
+def for_the_renewer() -> None:
+    """Also for an installation from before there was one. Its old keys for the broker and the worker go: they would be good
+    for a year, and nobody uses them."""
+    for f in ("key", "pem"):
+        write(OUT / f"tls/ca/platform.{f}", (OUT / f"ca/platform.{f}").read_bytes())
+        os.chown(OUT / f"tls/ca/platform.{f}", RENEWER, RENEWER)
+        for who, where in (("broker", "emqx"), ("worker", "worker")):
+            (OUT / where / f"{who}.{f}").unlink(missing_ok=True)
+    # In the last two, the renewer gives each file its reader's group.
+    for who, mode in (("ca", 0o500), ("broker", 0o755), ("worker", 0o755)):
+        (OUT / "tls" / who).mkdir(parents=True, exist_ok=True)
+        os.chown(OUT / "tls" / who, RENEWER, RENEWER)
+        (OUT / "tls" / who).chmod(mode)
+
+
 def main() -> None:
     if (OUT / "ca/done").exists():
         if not (OUT / "publisher/db-password").exists():
             raise SystemExit("factory: this installation is from before the software updates. Its keys and data "
                              "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
+        if RENEWED:
+            for_the_renewer()
         print("factory: this installation has its keys already")
         return
     for d in OWNER:     # whatever a factory that was stopped half-way left behind
@@ -143,17 +167,17 @@ def main() -> None:
     api_secret = secrets.token_urlsafe(24)
     write(OUT / "db/admin-password", password["admin"])
 
-    # The firmware's network stack looks up no name without a dot, so it has one with.
-    key = ec.generate_private_key(ec.SECP256R1())
-    write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=["emqx", "emqx.internal"]))
+    if not RENEWED:
+        key = ec.generate_private_key(ec.SECP256R1())
+        write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=SERVER_NAMES, days=30))
+        key = ec.generate_private_key(ec.SECP256R1())
+        write_pair(OUT / "worker", "worker", key, certificate("worker", key.public_key(), platform, days=30))
     write(OUT / "emqx/manufacturer-ca.pem", maker)
     write(OUT / "emqx/platform-ca.pem", own)
     write(OUT / "emqx/db-password", password["emqx"])
     # The worker's key for EMQX's API: it may see, end and ban clients, no more.
     write(OUT / "emqx/api-key", f"worker:{api_secret}:administrator:connections,access_control\n")
 
-    key = ec.generate_private_key(ec.SECP256R1())
-    write_pair(OUT / "worker", "worker", key, certificate("worker", key.public_key(), platform))
     write(OUT / "worker/platform-ca.pem", own)
     write(OUT / "worker/db-password", password["worker"])
     write(OUT / "worker/api-secret", api_secret)
@@ -165,7 +189,7 @@ def main() -> None:
         name: {"password": secrets.token_urlsafe(9)} | {r: r == right for r in ("can_operate", "can_release", "can_maintain")}
         for name, right in (("operator", "can_operate"), ("releaser", "can_release"), ("maintainer", "can_maintain"))}
     key, model = ec.generate_private_key(ec.SECP256R1()), "MODEL-0001"
-    write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer))
+    write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer, days=3650))
     write(OUT / "model/platform-ca.pem", own)
     write(OUT / "model/serial", model)
     boards = [f"FW-{n:04}" for n in range(1, int(os.environ.get("DEMO_BOARDS", "3")) + 1)]
@@ -181,6 +205,8 @@ def main() -> None:
     for d, uid in OWNER.items():
         for f in ((OUT / d), *(OUT / d).rglob("*")):
             os.chown(f, uid, uid)
+    if RENEWED:
+        for_the_renewer()
     write(OUT / "ca/done", "")
     print(f"factory: made two CAs, {len(everyone)} devices and new passwords")
 

@@ -57,6 +57,9 @@ emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs
 seed: a real device needs a real source. `MODEL-0001` is a small Python model of
 a device, because the client's reference application takes no local edits.
 
+The broker's certificate lives for 30 days, and is renewed by itself after 20. `./demo.sh renew`
+does it now, as after a theft: the devices stay connected.
+
 `./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
 keys and data. `scripts/check.sh` runs the checks that CI runs, in an
 installation of their own.

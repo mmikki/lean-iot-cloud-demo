@@ -30,7 +30,7 @@ services:
     build: { context: device, target: linux }
     command: [python3, /usr/local/lib/demo/factory.py]
     network_mode: none
-    environment: { DEMO_DEVICES: "${DEMO_DEVICES:-3}", DEMO_BOARDS: "${DEMO_BOARDS:-3}" }
+    environment: { DEMO_DEVICES: "${DEMO_DEVICES:-3}", DEMO_BOARDS: "${DEMO_BOARDS:-3}", DEMO_RENEWER: "yes" }
     volumes:
       - ca:/out/ca
       - db-secrets:/out/db
@@ -42,6 +42,21 @@ services:
       - model-secrets:/out/model
       - boards:/out/boards
       - publisher-secrets:/out/publisher
+      - platform-ca:/out/tls/ca
+      - broker-tls:/out/tls/broker
+      - worker-tls:/out/tls/worker
+
+  renewer:          # new certificates for the broker and the worker. It holds the platform CA's key, so it is closed off
+    image: localhost/lean-iot-cloud-demo-device:dev
+    user: "10009:10009"
+    group_add: ["1000", "10001"]    # the broker's and the worker's: whom it may give a file to
+    command: [python3, /usr/local/lib/demo/renewer.py]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    volumes: [platform-ca:/tls/ca:ro, broker-tls:/tls/broker, worker-tls:/tls/worker]
+    restart: unless-stopped
 
   maker:            # once, and for each release: the signing keys, and the firmware they sign
     profiles: [once]
@@ -88,7 +103,7 @@ services:
         EMQX_NODE__COOKIE=$$(r) EMQX_DASHBOARD__DEFAULT_PASSWORD=$$(r)
         export EMQX_NODE__COOKIE EMQX_DASHBOARD__DEFAULT_PASSWORD
         exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
-    volumes: [./broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro, emqx-secrets:/run/secrets:ro, emqx-data:/opt/emqx/data, emqx-log:/opt/emqx/log]
+    volumes: [./broker/emqx.conf:/opt/emqx/etc/emqx.conf:ro, emqx-secrets:/run/secrets:ro, broker-tls:/run/tls:ro, emqx-data:/opt/emqx/data, emqx-log:/opt/emqx/log]
     networks: { inside: { ipv4_address: "${DEMO_NET:-10.213.77}.11", mac_address: "02:00:00:00:00:11" } }
     extra_hosts: *hosts
     depends_on: { db: { condition: service_healthy } }
@@ -97,7 +112,7 @@ services:
 
   worker:
     <<: *back-end
-    user: "10001"
+    user: "10001:10001"         # the group too: that of its certificate's file
     command: [python, -m, demo.worker]
     environment:
       TELEMETRY_DAYS: "${TELEMETRY_DAYS:-7}"
@@ -106,10 +121,11 @@ services:
       NO_REPORT_S: "${NO_REPORT_S:-120}"
       QUIET_S: "${QUIET_S:-129600}"
       LOOK_S: "${LOOK_S:-15}"
+      CERT_LOOK_S: "${CERT_LOOK_S:-3600}"
       ORDER_RETRY_S: "${ORDER_RETRY_S:-30}"
       UPDATE_LIMIT_S: "${UPDATE_LIMIT_S:-5400}"
       RESTART_LIMIT_S: "${RESTART_LIMIT_S:-300}"
-    volumes: [worker-secrets:/run/secrets:ro]
+    volumes: [worker-secrets:/run/secrets:ro, worker-tls:/run/tls:ro]
     depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped
 
@@ -180,6 +196,9 @@ volumes:
   firmware:
   releases:
   publisher-secrets:
+  platform-ca:
+  broker-tls:
+  worker-tls:
   db-data:
   emqx-data:
   emqx-log:

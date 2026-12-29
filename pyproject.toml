@@ -6,3 +6,7 @@ extend-exclude = ["recon"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP"]
+
+[tool.pytest.ini_options]
+# For the unit tests of what runs in the devices' image.
+pythonpath = ["device"]

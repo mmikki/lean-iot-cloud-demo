@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -52,7 +52,14 @@ releases() {
     echo "three releases, and four refused"
 }
 start releases releases
-for t in names health quiet real_device emulated_device releases_listed update orders registration_commands access batches untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+# A renewal while devices are connected, which the broker takes by itself within two minutes.
+renewal() {
+    py tests/system/renewal.py -m by_itself & holding=$!
+    until [ -e $out/state/holding ]; do kill -0 $holding || return 1; sleep 0.5; done
+    ./demo.sh renew && wait $holding
+}
+start renewal renewal
+for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -86,6 +93,27 @@ finish
 start before_restart py tests/system/restart.py -m before; finish
 podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
 start worker_killed py tests/system/restart.py -m after -rP; start checks py tests/system/quiet.py -m before; finish
+# A renewal that comes late, and then a good one. The broker is told to read the file now, not within two minutes.
+renews() { "$@" && podman exec ${p}_emqx_1 emqx ctl pem_cache clean all; }
+late() {
+    podman run --rm --network none --user 10009:10009 --group-add 1000 --group-add 10001 --cap-drop ALL -v ${p}_platform-ca:/tls/ca:ro -v ${p}_broker-tls:/tls/broker \
+        -v ${p}_worker-tls:/tls/worker -e CERT_DAYS=5 localhost/lean-iot-cloud-demo-device:dev python3 /usr/local/lib/demo/renewer.py now
+}
+late_renewal() {
+    py tests/system/renewal.py -m before && renews late && py tests/system/renewal.py -m late &&
+        renews ./demo.sh renew && py tests/system/renewal.py -m after
+}
+start late_renewal late_renewal
+# Who holds the CA's key reaches nobody, writes nowhere else, and doesn't have the devices' CA.
+closed_off() {
+    podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null
+    [ "$(tr '\n' ' ' < $out/ca.log)" = "platform.key platform.pem " ] || { cat $out/ca.log; return 1; }
+    for part in emqx worker web model devices boards db; do
+        ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-)?ca " || return 1
+    done
+    echo "only the renewer has the platform CA's key"
+}
+start closed_off closed_off; finish
 podman stop -t 1 ${p}_devices_1 >/dev/null
 start gone py tests/system/quiet.py -m away; finish
 podman start ${p}_devices_1 >/dev/null
@@ -108,4 +136,17 @@ start sign_in py tests/system/late_sign_in.py; finish
 podman ps -a > $out/containers.log 2>&1 || true
 for part in web db worker emqx boards model; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
+
+# An installation from before the renewer: the broker's and the worker's keys, good for a year, among their other secrets.
+older() {
+    ./demo.sh down || true
+    podman volume rm ${p}_platform-ca ${p}_broker-tls ${p}_worker-tls || return 1
+    podman run --rm --network none -v ${p}_ca:/out/ca -v ${p}_emqx-secrets:/out/emqx -v ${p}_worker-secrets:/out/worker \
+        -v "$PWD/tests/older.py:/older.py:ro,z" -e PYTHONPATH=/usr/local/lib/demo localhost/lean-iot-cloud-demo-device:dev python3 /older.py || return 1
+    ./demo.sh up || return 1
+    if podman run --rm -v ${p}_emqx-secrets:/a:ro -v ${p}_worker-secrets:/b:ro localhost/lean-iot-cloud-demo-device:dev \
+        sh -c 'ls /a /b' | grep -E '^(broker|worker)\.'; then echo "an old key is still there"; return 1; fi
+    py tests/system/renewal.py -m older
+}
+start older older; finish
 [ $failed = 0 ] && echo "All passed." || { echo "Logs: $out"; exit 1; }

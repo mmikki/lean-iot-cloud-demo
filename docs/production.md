@@ -50,8 +50,23 @@ The demo is for a handful of devices. What stops it from growing:
 | One broker node: when it stops, every device is offline | A cluster or a managed broker |
 | One worker | Several, sharing the messages, while each device's messages stay in order |
 | **Every publish asks the database for the rules:** the demo has EMQX's caches off, so that a hold works at once | The caches on, and a hold that clears them. Otherwise a held device keeps its rights for up to a minute |
+| **While the database is away, the broker refuses every publish:** it can't read its rules, and refuses when in doubt. See below | A standby for the database, and a broker or gateway that holds messages back until it knows the rules, instead of refusing them |
 | **Everyone reconnects at once** after an outage. Each connection costs a TLS handshake, a registration and a configuration report | Capacity for the worst minute, not the average one. Test it |
 | Every reading is a database row | See the example below |
+
+**What a short outage of the database does.** Seen on 2026-12-29, when a test
+stopped it for about half a minute:
+
+- **Readings are lost.** A refusal is final for the client, also with QoS 1. Each Linux
+  device, sending about one message a second, lost 23 or 24.
+- **Each device that sent something gets a false alarm,** `refused_publish`, which stays until a person closes it.
+- **Devices may stay away for minutes.** One that loses its connection within a minute
+  of a refusal takes it for a decision against it, and waits up to 10 minutes. The broker
+  stopped just after the database came back, and three devices chose to wait 7 to 9.5 minutes.
+
+Each part does what it should by itself: a broker in doubt must not let anything
+through. lean-iot-gateway acknowledges a message only when it is stored, and its test with the
+real client takes the database away for a minute without losing one.
 
 **An example of how fast it grows,** with one message a minute from each
 device:

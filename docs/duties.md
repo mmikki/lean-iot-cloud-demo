@@ -44,4 +44,6 @@ From the guide's later sections:
 | Store the health reports, and alarm on them | [health.py](../demo/health.py): three alarms only, and [what it leaves out](health.md) | `test_health`, and `faults.py` with the real client: `a_broken_sensor_is_connected_and_not_working` |
 | Take a report with a field one doesn't know | `check_known()` in [contract.py](../demo/contract.py) | `test_health`: `a_newer_devices_report_is_taken` |
 | **Tell a person when checks stop coming** | **Not done** | |
-| **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm | |
+| Take a device's old messages after its release, however late they come | Nothing to do: the client waits for `stored` since its release 0.8.0. An older device sends them too soon: the broker refuses them, and they are lost, usually with the alarm `refused_publish` | `old_message.py` with the real client: `its_old_messages_come_after_the_release` |
+| **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm. A device of release 0.8.0 or later limits its own application, and reports `publish_limit`, which is an alarm. That stops a fault, not an attacker | For the device's own limit only, `faults.py`: `a_flood_stops_in_the_device_and_is_reported` |
+| **Lose no messages while the database is away** | **Not done.** The broker refuses them then: [production.md](production.md), section 3, says what follows | |

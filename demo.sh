@@ -3,7 +3,7 @@
 #   ./demo.sh up         build what is missing, start, and print how to sign in
 #   ./demo.sh passwords  print the operators' passwords again
 #   ./demo.sh local-edit [30]  a technician changes MODEL-0001's interval on site
-#   ./demo.sh break DEMO-0002 sensor|modem   a fault, for the health report
+#   ./demo.sh break DEMO-0002 sensor|modem|flood   a fault, for the health report
 #   ./demo.sh repair DEMO-0002
 #   ./demo.sh release 1.1.0 [--security-fix] [--broken]
 #                        sign new firmware and give it to the cloud

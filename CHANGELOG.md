@@ -11,4 +11,10 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
-- The devices run the client's release 0.7.0.
+- The devices run the client's release 0.8.0. A device that was held while it
+  was away keeps its last messages, and sends them after its release. For an
+  existing installation: `./demo.sh down`, `./demo.sh images` and
+  `./demo.sh up`. Its emulated boards keep their firmware until you roll out
+  a new version, made with `./demo.sh release`.
+- `./demo.sh break DEMO-0002 flood`: a device that publishes more than its own
+  limit allows, and says so in its health report.

@@ -1,8 +1,9 @@
 """./demo.sh break and repair, with the real client. test.sh runs `released`,
-breaks DEMO-0001's modem and DEMO-0002's sensor, runs the test of each,
-repairs both and runs `repaired`. The client sends its first report at a
-random moment within a minute. If that was too soon to tell of the fault, the
-test ends with TOO_SOON, and test.sh breaks the device again."""
+breaks DEMO-0001's modem and DEMO-0002's sensor, runs the test of each, lets
+DEMO-0001 publish too much, repairs both and runs `repaired`. The client sends
+its first report at a random moment within a minute. If that was too soon to
+tell of the fault, the test ends with TOO_SOON, and test.sh breaks the device
+again."""
 
 from pathlib import Path
 
@@ -79,6 +80,15 @@ def test_a_noisy_modem_has_a_strong_signal_and_a_bad_connection(cloud):
     assert m["pdp_drops"] >= 1 and m["last_loss"]["layer"] == "pdp"
 
 
+def test_a_flood_stops_in_the_device_and_is_reported(cloud):
+    """The client's own limit (its release 0.8.0) and its own problem."""
+    r = next_one(cloud, MODEM, needs_s=5)
+    assert r["restarted"] and [p["code"] for p in r["body"]["problems"]] == ["publish_limit"]
+    d = cloud.operator("GET", f"/devices/{MODEM}")[1]
+    assert (d["online"], d["health"]) == (True, "problem")
+    assert cloud.alarms(MODEM)["problem"]["detail"] == "it reports: publish_limit"
+
+
 @pytest.mark.repaired
 def test_both_are_well_again(cloud):
     for serial in (MODEM, SENSOR):
@@ -88,3 +98,4 @@ def test_both_are_well_again(cloud):
         assert cloud.operator("GET", f"/devices/{serial}")[1]["health"] == "well"
     alarms = cloud.alarms(SENSOR)
     assert all(alarms[k]["detail"].startswith("Over, it says now.") for k in ("problem", "not_working"))
+    assert cloud.alarms(MODEM)["problem"]["detail"].startswith("Over, it says now.")

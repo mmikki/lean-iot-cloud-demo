@@ -61,7 +61,7 @@ faults() {
         if ./demo.sh $wrong; then echo "it took $wrong"; return 1; fi
     done
     py tests/system/faults.py -m released || return 1
-    told a_noisy_modem ./demo.sh break DEMO-0001 modem & modem=$!
+    { told a_noisy_modem ./demo.sh break DEMO-0001 modem && told a_flood ./demo.sh break DEMO-0001 flood; } & modem=$!
     told a_broken_sensor ./demo.sh break DEMO-0002 sensor & sensor=$!
     wait $modem && wait $sensor || return 1
     told well_again repair_both
@@ -86,6 +86,15 @@ finish
 start before_restart py tests/system/restart.py -m before; finish
 podman kill ${p}_worker_1 >/dev/null; podman start ${p}_worker_1 >/dev/null
 start worker_killed py tests/system/restart.py -m after -rP; finish
+# A device's last messages, which the broker never acknowledges: it stands
+# still while they are sent, and then it is gone. Not after the database was
+# stopped: the broker refuses every publish then, and a device that loses its
+# connection within a minute of a refusal stays away for up to 10 minutes.
+start old_message_before py tests/system/old_message.py -m before; finish
+podman pause ${p}_emqx_1 >/dev/null; sleep 5; podman kill ${p}_emqx_1 >/dev/null
+start old_message_away py tests/system/old_message.py -m away; finish
+podman start ${p}_emqx_1 >/dev/null
+start old_message py tests/system/old_message.py -m back; finish
 podman stop -t 5 ${p}_db_1 >/dev/null
 start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null

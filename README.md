@@ -47,6 +47,7 @@ passwords. Every key and password is made new for your installation.
    run `./demo.sh break DEMO-0002 sensor`. Within about a minute there are alarms, though it is still
    connected. `./demo.sh repair DEMO-0002` makes it well, and
    `./demo.sh break DEMO-0002 modem` gives it a simulated modem with a strong signal and a bad connection.
+   With `flood` it publishes more than its own limit allows, and says so.
    If the first report came too soon to show it all, the next one does, or run the command again.
 8. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
 

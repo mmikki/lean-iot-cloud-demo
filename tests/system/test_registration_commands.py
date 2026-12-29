@@ -58,6 +58,29 @@ def test_a_device_whose_registration_was_lost_is_stored_all_the_same(cloud, devi
     until(lambda: d.answer == "stored")
 
 
+def test_a_device_whose_stored_was_lost_asks_again(cloud, device):
+    """The database says `stored`, and the device heard `hold` last. So does the real client ask, until it is stored (REG-14).
+    Found by restart.py: the database was stopped between the two, and then the broker refuses what the worker sends."""
+    d = device("T-STORED-LOST")
+    assert d.answer == "hold"
+    receive, lost = d.mqtt.on_message, []
+
+    def loses_one(client, userdata, message):
+        if not lost and message.topic.endswith("register/ack") and b'"stored"' in message.payload:
+            lost.append(message)
+        else:
+            receive(client, userdata, message)
+    d.mqtt.on_message = loses_one
+    cloud.released(d.serial)
+    until(lambda: lost)
+    time.sleep(1)
+    assert d.answer == "hold"
+    d.resend()          # its timer
+    until(lambda: d.answer == "stored")
+    ident = cloud.command(d.serial, {"do": "ping"})
+    until(lambda: cloud.command_state(d.serial, ident)["state"] == "answered")
+
+
 def test_a_device_in_step_is_stored_at_once(cloud, device):
     d = device("T-SYNC-OK")
     cloud.released(d.serial)

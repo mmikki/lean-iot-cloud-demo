@@ -19,6 +19,7 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 import psycopg
 
+from .batches import Batches
 from .broker import BrokerError, Emqx
 from .handlers import Handlers, Send, database_away
 from .requests import Requests
@@ -102,6 +103,7 @@ class Worker:
                              password=secret("db-password"), autocommit=True, connect_timeout=3) as db:
             handlers = Handlers(db, PostgresSink(db))
             requests = Requests(db, handlers, self.api)
+            batches = Batches(db, requests)
             # Whoever was connected when we stopped may have left since.
             db.execute("UPDATE platform.device SET online = false WHERE online")
             p = mqtt.Properties(mqtt.PacketTypes.CONNECT)
@@ -109,12 +111,12 @@ class Worker:
             self.mqtt.connect_async(os.environ.get("BROKER_HOST", "emqx"), 8884, clean_start=False, properties=p)
             self.mqtt.loop_start()
             try:
-                self.work(db, handlers, requests)
+                self.work(db, handlers, requests, batches)
             finally:
                 self.mqtt.disconnect()
                 self.mqtt.loop_stop()
 
-    def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests) -> None:
+    def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches) -> None:
         due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent"), 0.0)
 
         def every(what: str, seconds: float) -> bool:
@@ -133,6 +135,7 @@ class Worker:
             if every("requests", 0.2) and self.broker_up:
                 while (sends := requests.next()) is not None:
                     self.send(sends)
+                self.send(batches.step())       # after the requests: those are older, or for one device
                 self.send(handlers.commands())
                 if every("maintenance", 0.5):
                     self.send(handlers.maintenance())
@@ -176,6 +179,7 @@ def tidy(db: psycopg.Connection) -> None:
     db.execute("DELETE FROM telemetry.reading WHERE received_at < now() - make_interval(days => %s)", (days,))
     db.execute("DELETE FROM platform.command WHERE state IN ('answered', 'expired') AND created_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.rollout WHERE finished_at < now() - interval '1 year'")      # with its orders
+    db.execute("DELETE FROM platform.batch WHERE finished_at < now() - interval '1 year'")
     db.execute("DELETE FROM platform.maintenance_order WHERE rollout IS NULL AND finished_at < now() - interval '1 year'")
     db.execute("DELETE FROM platform.alarm WHERE closed_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.presence WHERE at < now() - interval '1 day'")

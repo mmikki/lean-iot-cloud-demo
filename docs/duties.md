@@ -23,7 +23,9 @@ place is given.
 | **Shut them out automatically** | **Not done.** The demo raises an alarm, and a person decides | |
 | Deauthorize rather than revoke, and end the connection | `_hold()` and `_block()`: the rules first, then the session | `test_access`: `hold_ends_the_session_and_narrows_it` |
 | **Give the server certificates that live for weeks, with a new key at each renewal** | **Not done.** The demo factory makes one for a year, and nothing renews it. The device doesn't check whether it is revoked | |
-| **Hold, release or shut out in batches** | **Not done.** One device at a time | |
+| Hold, release or shut out in batches | [batches.py](../demo/batches.py): up to 200 devices, 5 a second unless told otherwise. A hold or a shutting out counts for all within seconds, and the pace is for their connections. The newest word on a device wins | `test_batches`, also with the real client: `the_real_client_is_held_and_comes_back_at_once`. `restart.py`: a worker that is killed in the middle |
+| **Hold the whole fleet with one button** | **Not done.** 200 devices at a time, each chosen | |
+| **Stop a release by itself when the released devices raise alarms** | **Not done.** A person watches, and ends the batch | |
 | Refuse with a reason code | EMQX's ban list: 0x8A | `test_access`: `shut_out_and_let_in_again` |
 | Expect a reply to each command, and send it again | `commands()`: the same ID until answered or expired | `test_registration_commands`: `an_unanswered_command_goes_again_with_its_id` |
 | Commands only after `stored`, with an expiry | `commands()` | `test_registration_commands`: `a_held_device_gets_no_command`, `a_command_expires` |

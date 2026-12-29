@@ -172,3 +172,33 @@ def test_what_cant_be_undone_must_be_said(as_role):
             "'{\"app\": {\"version\": \"1.2.0\"}}', 'hold') RETURNING id) "
             "UPDATE platform.device SET registration = (SELECT id FROM r) WHERE serial = 'SN-9'")
     assert as_role("demo_worker", UPDATE, "1.3.0") == 1     # from 1.2.0 it takes nothing more away
+
+
+BATCH = "INSERT INTO platform.batch (action, reason, per_second, created_by) VALUES (%s, 'x', 5, %s)"
+
+
+@pytest.mark.parametrize("action, may, mayn_t", [("hold", "olli", "rita"), ("release", "rita", "olli"),
+                                                 ("block", "rita", "olli"), ("unblock", "rita", "mia")])
+def test_a_batch_needs_the_same_rights_as_one_device(as_role, action, may, mayn_t):
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", BATCH, action, mayn_t)
+    assert as_role("demo_web", BATCH, action, may) == 1
+
+
+def test_who_ends_a_batch_and_which(as_role):
+    end = "UPDATE platform.batch SET ended_by = %s WHERE action = %s"
+    as_role("demo_web", BATCH, "release", "rita")
+    as_role("demo_web", BATCH, "hold", "olli")
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", end, "olli", "release")
+    with pytest.raises(errors.CheckViolation):
+        as_role("demo_web", end, "olli", "hold")
+    assert as_role("demo_web", end, "rita", "release") == 1
+
+
+def test_the_web_part_cant_say_that_a_batch_is_done(as_role):
+    for sql in ("UPDATE platform.batch SET state = 'done'", "UPDATE platform.batch_device SET state = 'done'"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_web", sql)
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_worker", BATCH, "release", "rita")

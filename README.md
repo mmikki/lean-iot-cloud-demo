@@ -49,7 +49,8 @@ passwords. Every key and password is made new for your installation.
    `./demo.sh break DEMO-0002 modem` gives it a simulated modem with a strong signal and a bad connection.
    With `flood` it publishes more than its own limit allows, and says so.
    If the first report came too soon to show it all, the next one does, or run the command again.
-8. **Hold** a device, or as the releaser **shut it out**. Then look at the audit.
+8. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
+   at once. Then look at the audit.
 
 `DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a

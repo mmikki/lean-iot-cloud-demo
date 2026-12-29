@@ -52,7 +52,7 @@ releases() {
     echo "three releases, and four refused"
 }
 start releases releases
-for t in names health quiet real_device emulated_device releases_listed update orders registration_commands access untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names health quiet real_device emulated_device releases_listed update orders registration_commands access batches untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.

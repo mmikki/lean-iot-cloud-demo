@@ -13,6 +13,10 @@ class BrokerError(Exception):
     pass
 
 
+class BrokerAway(BrokerError):
+    """No answer at all: the same can be asked again later."""
+
+
 class Emqx:
     def __init__(self, url: str, secret: str):
         self.http = httpx.Client(base_url=f"{url}/api/v5", auth=("worker", secret), timeout=5)
@@ -21,7 +25,7 @@ class Emqx:
         try:
             r = self.http.request(method, path, **kw)
         except httpx.HTTPError as e:
-            raise BrokerError(f"the broker's API didn't answer: {type(e).__name__}") from None
+            raise BrokerAway(f"the broker's API didn't answer: {type(e).__name__}") from None
         if r.status_code not in ok:
             raise BrokerError(f"the broker's API answered {r.status_code}")
         return r

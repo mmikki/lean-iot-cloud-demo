@@ -66,7 +66,7 @@ erDiagram
     }
 ```
 
-Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
+Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
 who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
@@ -93,6 +93,12 @@ stateDiagram-v2
 - **EMQX's ban list is a copy** of the blocked devices, so that they are
   refused at the connection. The worker compares the two at its start and
   every minute, and the database wins.
+- **The newest word wins.** `device.access_asked` is when the present access was asked for, not when it was carried out. An
+  older release that comes to its turn later is refused, so it can't undo a newer hold.
+- **Many at once, at a pace** ([batches.py](../demo/batches.py)). To hold or to shut out, the order matters. Each connected
+  device is told `hold`, and stops sending. A second later `device.access` changes for all of them, in one transaction. Then
+  their connections end, a few a second. A device whose message is refused, and whose connection then ends, would stay away for
+  up to 10 minutes.
 - **A device the database doesn't know is limited too:** it may register,
   which is how we learn of it.
 
@@ -122,10 +128,11 @@ Not only the code: a mistake in the code can't break these.
 |---|---|
 | No serial number can hold `+`, `#` or `/`, which would widen a topic | The type `platform.serial`, and again in `broker.rules()` |
 | A resent registration is stored once | Unique device and `req` |
-| Only an operator with `release` can ask for a release, a block or an unblock | A trigger |
+| Only an operator with `release` can ask for a release, a block or an unblock, also of many devices | A trigger |
+| Only a release or a letting in again can be ended halfway | A check. A hold counts for all its devices from the beginning |
 | One open alarm for each device and kind, counted | A unique index |
 | The audit can't be changed or deleted by the worker or the web part | They have no permission to |
-| The web part can't change a device's access | It may only add a request |
+| The web part can't change a device's access | It may only add a request or a batch |
 | EMQX's user sees no table | It may call one function |
 | Only an operator with `maintain` can order an update or a restart, and a device has one open order | A trigger, and a unique index |
 | No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
@@ -157,5 +164,6 @@ signed token checked by whoever does the work.
 | Readings | 7 days, a setting |
 | Registrations | The newest 20 for each device |
 | Answered and expired commands, closed alarms | 30 days |
+| Finished batches | 1 year |
 | Finished rollouts with their orders, and finished restarts | 1 year |
 | Audit, releases | Not deleted by the demo |

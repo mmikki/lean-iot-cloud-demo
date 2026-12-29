@@ -181,6 +181,60 @@ function devicesPage() {
   });
 }
 
+const BATCH = { waiting: ["warn", "Waiting"], told: ["warn", "Telling them to be quiet"], going: ["warn", "Under way"], done: ["good", "Done"], ended: ["", "Ended"] };
+// What each action is called, which devices it is for, and who may.
+const MANY = { release: ["Release", ["limited"], "can_release"], hold: ["Hold", ["released"], "can_operate"],
+  block: ["Shut out", ["limited", "released"], "can_release"], unblock: ["Let in again", ["blocked"], "can_release"] };
+
+function batchesPage() {
+  const chosen = new Set();       // kept while the list is drawn again
+  let devices = [];
+  const may = (a) => session[MANY[a][2]];
+  const action = el("select", { "aria-label": "What to do", onchange: () => { chosen.clear(); offer(); } },
+    ...Object.entries(MANY).map(([k, [label]]) => el("option", { value: k, disabled: !may(k) }, label)));
+  action.value = Object.keys(MANY).find(may) || "release";
+  const reason = el("input", { placeholder: "Reason, for the audit", "aria-label": "Reason", maxlength: "200", size: "30" });
+  const pace = el("input", { type: "number", min: "1", max: "100", value: "5", "aria-label": "Devices a second" });
+  const boxes = el("div", { class: "row" });
+  const fit = () => devices.filter(([, now]) => MANY[action.value][1].includes(now)).map(([serial]) => serial);
+  const go = el("button", { onclick: doing(async () => {
+    const list = fit().filter((s) => chosen.has(s));
+    if (!list.length) throw new Error("Choose at least one device");
+    if (!reason.value.trim()) { reason.focus(); throw new Error("Write a reason first"); }
+    const b = await api("POST", "/batches", { action: action.value, reason: reason.value.trim(), devices: list, per_second: Number(pace.value) });
+    toast(`Batch ${b.id}: started`); reason.value = ""; chosen.clear(); offer(); await refresh();
+  }) }, "Start");
+  const all = (label, some) => el("button", { onclick: () => { chosen.clear(); some().forEach((s) => chosen.add(s)); offer(); } }, label);
+  function offer() {
+    const list = fit();
+    boxes.replaceChildren(...(list.length ? list.map((serial) => el("label", {}, el("input", { type: "checkbox", checked: chosen.has(serial),
+      onchange: (e) => (e.target.checked ? chosen.add(serial) : chosen.delete(serial)) }), ` ${serial}`)) : [el("span", { class: "quiet" }, "No device to do this to")]));
+    go.disabled = !may(action.value) || !list.length;
+  }
+  const form = part("Change many devices", () => [
+    el("p", { class: "quiet" }, "To hold and to shut out count for all of them within seconds. The pace is for their connections, so that they don't all come back at once."),
+    el("div", { class: "row" }, action, reason, el("label", {}, "Devices a second ", pace)), boxes, el("div", { class: "row" }, all("All", fit), all("None", () => []), go)]);
+  form.show(null);
+  const list = part("Batches", (rows) => (rows.length ? rows.map((b) => {
+    const count = (s) => b.devices.filter((d) => d.state === s).length;
+    const told = b.devices.filter((d) => d.result);
+    return el("div", { class: "domain", "data-batch": b.id },
+      el("p", {}, el("strong", {}, `${b.id}: ${MANY[b.action][0]}`), " ", state(...BATCH[b.state]), ` ${count("done")} of ${b.devices.length} done`,
+        count("failed") ? `, ${count("failed")} failed` : "", count("skipped") ? `, ${count("skipped")} skipped` : "",
+        el("span", { class: "quiet" }, ` ${b.reason} · by ${b.created_by}, ${time(b.created_at)} · ${b.per_second} a second${b.ended_by ? ` · ended by ${b.ended_by}` : ""}`)),
+      told.length ? table(["Device", "State", "Why"], told.map((d) => [el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial),
+        state(d.state === "failed" ? "bad" : "", d.state === "failed" ? "Failed" : "Skipped"), d.result]), "") : null,
+      ["release", "unblock"].includes(b.action) && !b.finished_at ? el("div", { class: "row" }, el("button", { disabled: !session.can_release,
+        onclick: doing(async () => { await api("POST", `/batches/${b.id}/end`); toast(`Batch ${b.id}: ended`); await refresh(); }) }, "End")) : null);
+  }) : el("p", { class: "quiet" }, "None yet")));
+  page("Batches", [form, list], async () => {
+    const [d, b] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/batches?limit=20")]);
+    const now = d.map((x) => [x.serial, x.access]);
+    if (JSON.stringify(now) !== JSON.stringify(devices) || !boxes.children.length) { devices = now; offer(); }
+    list.show(b);
+  });
+}
+
 function auditPage() {
   const list = part("The newest 200", (rows) => table(["When", "Who", "What", "Device", "Detail"], rows.map((a) => [
     when(a.at), a.actor, a.action.replaceAll("_", " "), a.serial || "", el("code", {}, JSON.stringify(a.detail)),
@@ -422,7 +476,7 @@ function route() {
     el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));
   const device = location.hash.match(/^#\/device\/(.+)$/);
   if (device) return devicePage(decodeURIComponent(device[1]));
-  return ({ "#/audit": auditPage, "#/firmware": firmwarePage }[location.hash] || devicesPage)();
+  return ({ "#/audit": auditPage, "#/firmware": firmwarePage, "#/batches": batchesPage }[location.hash] || devicesPage)();
 }
 window.addEventListener("hashchange", route);
 api("GET", "/session").then((s) => { session = s; }, () => {}).then(route);

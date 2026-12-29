@@ -43,7 +43,7 @@ class ModelDevice:
         self.life = secrets.randbits(32) | 1
         self.lock = threading.RLock()
         self.answer = None                  # the registration's: stored, hold or refused
-        self.req = self.registered_as = None
+        self.req = self.registered_as = self.heard = None
         self.commands: queue.Queue[dict] = queue.Queue()
         self.orders: queue.Queue[dict] = queue.Queue()      # maintenance: this model does none
         self.pieces: queue.Queue[tuple[str, bytes]] = queue.Queue()
@@ -121,7 +121,11 @@ class ModelDevice:
         kind = message.topic.split("/", 2)[2]
         with self.lock:
             if kind == "register/ack":
-                self.answer = json.loads(message.payload)["result"]
+                answer = json.loads(message.payload)
+                if self.answer is not None and self.heard == (answer["req"], answer["result"]):
+                    return              # the same word again
+                self.heard = answer["req"], answer["result"]
+                self.answer = answer["result"]
                 log.info("the registration's answer: %s", self.answer)
                 self.core.answered()
                 self._flush()
@@ -159,11 +163,13 @@ class ModelDevice:
             return dcbor.decode(self.core.flash["domains"][domain]["content"])
 
     def resend(self) -> None:
-        """What isn't answered yet goes again: everything is at QoS 0."""
+        """What isn't answered yet goes again: everything is at QoS 0. The
+        registration goes until it is `stored`, as the real client's: a
+        `stored` after a `hold` may be lost too."""
         with self.lock:
-            if self.core.online and self.answer is None:
+            if self.core.online and self.answer != "stored":
                 self.publish("register", self.registered_as)
-            elif self.answer != "refused" and self.core.resend():
+            if self.answer in ("stored", "hold") and self.core.resend():
                 self._flush()
 
 

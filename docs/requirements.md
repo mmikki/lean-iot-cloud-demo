@@ -81,6 +81,7 @@ M: must. S: should.
 | ACC-6 | M | 1 | Releasing takes another role than changing a configuration or sending a command. |
 | ACC-7 | M | 3 | Holding a device narrows its access and ends its session. Shutting out refuses its next connection. Both can be undone. |
 | ACC-8 | M | 3 | No operation revokes a certificate or does anything else that can't be undone. |
+| ACC-9 | M | 4 | Many devices can be held, released, shut out or let in again together, at a pace. Holding and shutting out count for all of them at once, and only the ends of their connections are spread out. The newest word on a device wins. |
 
 ### Registration, commands and telemetry
 

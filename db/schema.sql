@@ -390,6 +390,8 @@ CREATE TABLE platform.audit (               -- added to, never changed: see the 
     detail jsonb NOT NULL DEFAULT '{}'
 );
 
+CREATE INDEX audit_serial ON platform.audit (serial, id);
+
 CREATE TABLE platform.presence (            -- connections and takeovers, for the alarms; kept a day
     serial platform.serial NOT NULL,
     event  text NOT NULL CHECK (event IN ('connected', 'taken_over')),

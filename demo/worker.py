@@ -96,7 +96,9 @@ class Worker:
                 handlers.presence(serial, event == "connected", str(body.get("reason", "")))
         elif message.topic == REFUSED:
             body = json.loads(message.payload)
-            handlers.refused(str(body.get("username")), str(body.get("topic")))
+            serial = str(body.get("username"))
+            if body.get("clientid") == f"d:{serial}":       # not one of the back end's, as when the database is away
+                handlers.refused(serial, str(body.get("action")), str(body.get("topic")))
         else:
             self.send(handlers.message(message.topic, message.payload))
         # After the commit: at QoS 1 the broker sends again what we lost.
@@ -122,7 +124,7 @@ class Worker:
 
     def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches) -> None:
         due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent",
-                             "certificates"), 0.0)
+                             "certificates", "suspects"), 0.0)
 
         def every(what: str, seconds: float) -> bool:
             if time.monotonic() < due[what]:
@@ -137,6 +139,8 @@ class Worker:
                 pass
             if self.connected and not self.broker_up and every("subscribe", 2):
                 self.mqtt.subscribe([("d2c/#", 1), (PRESENCE, 1), (REFUSED, 0)])
+            if handlers.watch.to_end and every("suspects", 0) and not requests.end_the_suspects():
+                due["suspects"] = time.monotonic() + 5
             if every("requests", 0.2) and self.broker_up:
                 while (sends := requests.next()) is not None:
                     self.send(sends)

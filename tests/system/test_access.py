@@ -64,9 +64,10 @@ def test_a_device_named_as_the_back_end_isnt_the_back_end(cloud, device):
     d.mqtt.on_subscribe = lambda _c, _u, _m, rcs, _p: codes.append([r.value for r in rcs])
     d.mqtt.subscribe([("d2c/#", 1), ("$SYS/#", 0), ("demo/refused", 0)])
     assert until(lambda: codes) == [[NOT_AUTHORIZED] * 3]
-    # Nor does it push the back end off the broker, as one client ID would.
+    # Nor does it push the back end off the broker, as one client ID would. It is held for trying (demo/watch.py).
     time.sleep(3)
-    assert cloud.one("SELECT broker AND beat_at > %s FROM platform.worker", before) and d.ends.empty()
+    assert cloud.one("SELECT broker AND beat_at > %s FROM platform.worker", before)
+    assert "refused_subscribe" in cloud.alarms("worker") and d.ends.qsize() == 1
     refused(ModelDevice("worker", signed("worker"), port=8884))
 
 

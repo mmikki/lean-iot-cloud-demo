@@ -61,6 +61,7 @@ stopped it for about half a minute:
 - **Readings are lost.** A refusal is final for the client, also with QoS 1. Each Linux
   device, sending about one message a second, lost 23 or 24.
 - **Each device that sent something gets a false alarm,** `refused_publish`, which stays until a person closes it.
+  None is held for it: the cloud acts by itself only on what a device tries under another's name.
 - **Devices may stay away for minutes.** One that loses its connection within a minute
   of a refusal takes it for a decision against it, and waits up to 10 minutes. The broker
   stopped just after the database came back, and three devices chose to wait 7 to 9.5 minutes.

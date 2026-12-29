@@ -5,6 +5,7 @@ operator's rights, changed."""
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 
 from psycopg import Connection
@@ -76,6 +77,20 @@ class Requests:
             self.broker.shut_out(serial)
         self.broker.end_session(serial)
 
+    def end_the_suspects(self) -> bool:
+        """The connections of those that demo/watch.py has held or shut out. False: the broker's API failed, so later. If we
+        stop before it, the rules are narrow all the same, and the ban list is put right by itself."""
+        waiting = self.handlers.watch.to_end
+        while waiting and waiting[0][0] <= time.monotonic():
+            kind, serial = waiting[0][1:]
+            try:
+                self.after_narrowing(kind, serial)
+            except BrokerError as e:
+                log.warning("%s: %s", serial, e)
+                return False
+            waiting.pop(0)
+        return True
+
     def check_authority(self, kind: str, who: str) -> None:
         row = self.db.execute("SELECT can_operate, can_release FROM platform.operator WHERE name = %s", (who,)).fetchone()
         if row is None or not row[kind in NEEDS_RELEASE]:
@@ -106,12 +121,12 @@ class Requests:
         if access == "blocked":
             raise Refused("It is shut out, which is more than held")
         self._access(serial, "limited", args["reason"])
-        self.registration_ends(serial)
+        self.handlers.registration_ends(serial)
         return [], (self.broker.end_session,)
 
     def _block(self, serial, access, args, who):
         self._access(serial, "blocked", args["reason"])
-        self.registration_ends(serial)
+        self.handlers.registration_ends(serial)
         return [], (self.broker.shut_out, self.broker.end_session)
 
     def _unblock(self, serial, access, args, who):
@@ -119,11 +134,6 @@ class Requests:
             raise Refused("It isn't shut out")
         self._access(serial, "limited", args["reason"])
         return [], (self.broker.let_in,)
-
-    def registration_ends(self, serial: str) -> None:
-        """No command goes on the strength of a registration from before."""
-        self.db.execute("UPDATE platform.registration r SET answer = 'hold', answered_at = now() FROM platform.device d "
-                        "WHERE d.registration = r.id AND d.serial = %s AND r.answer = 'stored'", (serial,))
 
     def _configure(self, serial, access, args, who):
         domain, schema, content = args["domain"], args["schema"], args["content"]

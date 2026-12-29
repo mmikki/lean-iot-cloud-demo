@@ -42,3 +42,10 @@ is listed under "Unreleased", and so is each move to a new release of
   year. The commit before this one can't use it after that.
 - `MODEL-0001` has a certificate for ten years, as the other devices do. In an
   existing installation it still has one for a year.
+- **A device is held without a person** if it tries to publish or to listen as
+  another device or as the back end, and is shut out if it goes on a minute
+  later. One that registers with another's serial number is held. At most 10
+  devices in an hour (`ACT_MOST`); then the new alarm `many_suspects`. Release
+  it on its own page: a batch leaves it as it is. `ACT_BY_ITSELF=no` turns this
+  off. Also new is the alarm `refused_subscribe`. For an existing installation,
+  `./demo.sh down`, `./demo.sh images` and `./demo.sh up` are enough for this.

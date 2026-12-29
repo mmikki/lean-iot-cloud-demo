@@ -122,6 +122,8 @@ services:
       QUIET_S: "${QUIET_S:-129600}"
       LOOK_S: "${LOOK_S:-15}"
       CERT_LOOK_S: "${CERT_LOOK_S:-3600}"
+      ACT_BY_ITSELF: "${ACT_BY_ITSELF:-yes}"        # "no": a device is held or shut out by a person only
+      ACT_MOST: "${ACT_MOST:-10}"
       ORDER_RETRY_S: "${ORDER_RETRY_S:-30}"
       UPDATE_LIMIT_S: "${UPDATE_LIMIT_S:-5400}"
       RESTART_LIMIT_S: "${RESTART_LIMIT_S:-300}"

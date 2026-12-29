@@ -99,6 +99,9 @@ stateDiagram-v2
   device is told `hold`, and stops sending. A second later `device.access` changes for all of them, in one transaction. Then
   their connections end, a few a second. A device whose message is refused, and whose connection then ends, would stay away for
   up to 10 minutes.
+- **Held without a person** ([watch.py](../demo/watch.py)): a device is a suspect if the last of `held_by_itself`,
+  `shut_out_by_itself`, `release_done` and `unblock_done` in its audit is one of the first two. The audit can't be changed, so
+  no other mark is needed. A batch leaves a suspect as it is.
 - **A device the database doesn't know is limited too:** it may register,
   which is how we learn of it.
 

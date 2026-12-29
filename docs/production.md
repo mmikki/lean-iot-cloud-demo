@@ -21,6 +21,7 @@ each product, and this page lists the questions.
 | The worker, one process | **Rework** for several at once (section 3) |
 | The web pages and roles | **Replace** with your own operations tools and sign-on |
 | The demo factory | **Never use.** Real device keys are made in the device or its secure element, and the CA's key is kept offline or in an HSM |
+| The renewer | **Replace** with your CA's own means, such as ACME, with the CA's key in an HSM. **Keep** the short life, the new key each time and the alarm |
 
 ## 2. Licences
 

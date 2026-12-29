@@ -103,7 +103,7 @@ function page(title, parts, load) {
 
 function alarms(serial) {
   return part("Open alarms", (list) => table(["Device", "Alarm", "Detail", "Times", "Last", ""], list.map((a) => [
-    serial || a.serial === "*" ? a.serial.replace("*", "Many devices") : el("a", { href: `#/device/${encodeURIComponent(a.serial)}` }, a.serial),
+    serial || a.serial === "*" ? a.serial.replace("*", a.kind === "certificate" ? "The cloud itself" : "Many devices") : el("a", { href: `#/device/${encodeURIComponent(a.serial)}` }, a.serial),
     state("bad", a.kind.replaceAll("_", " ")), a.detail, a.count, when(a.last_at),
     el("button", { disabled: !session.can_operate, onclick: doing(async () => { await api("POST", `/alarms/${a.id}/close`); await refresh(); }) }, "Close"),
   ]), "None"));

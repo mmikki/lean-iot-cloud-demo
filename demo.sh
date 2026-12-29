@@ -7,6 +7,7 @@
 #   ./demo.sh repair DEMO-0002
 #   ./demo.sh release 1.1.0 [--security-fix] [--broken]
 #                        sign new firmware and give it to the cloud
+#   ./demo.sh renew      new certificates for the broker and the worker, now: after a theft
 #   ./demo.sh logs [part]
 #   ./demo.sh images     build every image again, such as after an update
 #   ./demo.sh down       stop; keys and data stay
@@ -62,6 +63,8 @@ passwords() {
 # podman-compose leaves them, and with them the addresses they were made with.
 networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_web" >/dev/null 2>&1 || true; }
 
+renewer() { compose run --rm --no-deps -T renewer python3 /usr/local/lib/demo/renewer.py "$1"; }
+
 # Those that are missing; with the word "all", every one again.
 images() {
     build() { # name, folder, option
@@ -85,6 +88,7 @@ up)
     # so they are started here and not by depends_on.
     compose --profile once run --rm --no-deps -T factory
     compose --profile once run --rm --no-deps -T maker
+    renewer once        # before the broker: after months off, its certificate has expired
     compose up -d db || {
         echo "The database didn't start. If it was 'network create' that failed, ${DEMO_NET:-10.213.77}.0/24 is in" >&2
         echo "use on this computer. After an update, the network can be the old version's. For both:" >&2
@@ -107,8 +111,13 @@ release)
     compose --profile once run --rm --no-deps -T maker release "$@"
     compose --profile once run --rm --no-deps -T publish python -m demo.publish "$1"
     ;;
+renew)
+    renewer now
+    echo "The broker takes it within two minutes, and the devices stay connected. A stolen key is good until the old"
+    echo "certificate expires: at most 30 days after it was made."
+    ;;
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down; networks ;;
 reset) compose --profile once down -v; networks ;;
-*) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

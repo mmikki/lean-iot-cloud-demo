@@ -11,7 +11,6 @@ import logging
 import os
 import queue
 import signal
-import ssl
 import threading
 import time
 from pathlib import Path
@@ -21,15 +20,19 @@ import psycopg
 
 from .batches import Batches
 from .broker import BrokerError, Emqx
+from .certificates import Certificates
 from .handlers import Handlers, Send, database_away
 from .requests import Requests
 from .telemetry import PostgresSink
 
 log = logging.getLogger("worker")
 SECRETS = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
+OWN = Path("/run/tls/worker.pem")       # with its key; the renewer's
+BROKER = os.environ.get("BROKER_HOST", "emqx"), 8884
 PRESENCE = "$SYS/brokers/+/clients/#"
 BAN_SYNC_S = int(os.environ.get("BAN_SYNC_S", "60"))
 LOOK_S = int(os.environ.get("LOOK_S", "15"))      # for who is silent
+CERT_LOOK_S = int(os.environ.get("CERT_LOOK_S", "3600"))
 REFUSED = "demo/refused"         # the rule in broker/emqx.conf sends these
 
 
@@ -39,7 +42,7 @@ class Worker:
     anew. The broker keeps our session meanwhile, with every message we
     haven't acknowledged."""
 
-    def __init__(self, stopping: threading.Event) -> None:
+    def __init__(self, stopping: threading.Event, certificates: Certificates) -> None:
         self.stopping = stopping
         self.connected = False
         self.broker_up = False      # connected, and our subscriptions accepted
@@ -47,10 +50,10 @@ class Worker:
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "worker", protocol=mqtt.MQTTv5, manual_ack=True)
-        tls = ssl.create_default_context(cafile=str(SECRETS / "platform-ca.pem"))
-        tls.load_cert_chain(SECRETS / "worker.pem", SECRETS / "worker.key")
-        c.tls_set_context(tls)
+        self.certificates = certificates
+        c.tls_set_context(certificates.tls)
         c.on_connect, c.on_disconnect, c.on_message = self._connected, self._disconnected, self._message
+        c.on_connect_fail = lambda _client, _userdata: certificates.take_the_new()
         c.on_subscribe = self._subscribed
         c.reconnect_delay_set(1, 10)
 
@@ -72,6 +75,7 @@ class Worker:
     def _disconnected(self, _client, _userdata, _flags, reason, _properties) -> None:
         self.connected = self.broker_up = self.know_who_is_here = False
         log.warning("disconnected from the broker: %s", reason)
+        self.certificates.take_the_new()
 
     def _message(self, _client, _userdata, message) -> None:
         self.inbox.put(message)     # full: the broker waits, and keeps what we haven't acknowledged
@@ -108,7 +112,7 @@ class Worker:
             db.execute("UPDATE platform.device SET online = false WHERE online")
             p = mqtt.Properties(mqtt.PacketTypes.CONNECT)
             p.SessionExpiryInterval = 3600      # what comes while we restart waits at the broker
-            self.mqtt.connect_async(os.environ.get("BROKER_HOST", "emqx"), 8884, clean_start=False, properties=p)
+            self.mqtt.connect_async(*BROKER, clean_start=False, properties=p)
             self.mqtt.loop_start()
             try:
                 self.work(db, handlers, requests, batches)
@@ -117,7 +121,8 @@ class Worker:
                 self.mqtt.loop_stop()
 
     def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches) -> None:
-        due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent"), 0.0)
+        due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent",
+                             "certificates"), 0.0)
 
         def every(what: str, seconds: float) -> bool:
             if time.monotonic() < due[what]:
@@ -155,6 +160,8 @@ class Worker:
                 handlers.silent()
                 if self.know_who_is_here:       # or those who came while we were away would be quiet
                     handlers.quiet.look()
+            if every("certificates", CERT_LOOK_S) and not self.certificates.look(db):
+                due["certificates"] = time.monotonic() + min(60, CERT_LOOK_S)
             if every("tidy", 600):
                 tidy(db)
 
@@ -200,7 +207,7 @@ def main() -> None:
     # dependency, here the database, is stopped.
     while not stopping.is_set():
         try:
-            Worker(stopping).run()
+            Worker(stopping, Certificates(OWN, SECRETS / "platform-ca.pem", BROKER)).run()
         except psycopg.Error as e:
             if not database_away(e):
                 raise

@@ -82,6 +82,7 @@ M: must. S: should.
 | ACC-7 | M | 3 | Holding a device narrows its access and ends its session. Shutting out refuses its next connection. Both can be undone. |
 | ACC-8 | M | 3 | No operation revokes a certificate or does anything else that can't be undone. |
 | ACC-9 | M | 4 | Many devices can be held, released, shut out or let in again together, at a pace. Holding and shutting out count for all of them at once, and only the ends of their connections are spread out. The newest word on a device wins. |
+| ACC-10 | M | 4 | The broker's and the worker's certificates live for 30 days and are renewed by themselves with a new key, without ending a connection. A late renewal raises an alarm. Only what renews them holds the platform CA's key, and it has no network. |
 
 ### Registration, commands and telemetry
 

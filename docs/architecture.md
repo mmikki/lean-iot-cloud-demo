@@ -79,6 +79,7 @@ what that means for production.
 | A-15 | A health report is checked by the client's schema, except that new names are taken | Devices are updated at different times than the cloud. A strict check would lose the report of just the newest ones | Refusing what the schema doesn't have, as for the other messages |
 | A-16 | A certificate and its key are one file, replaced in one step. The broker reads it again by itself, at most two minutes later | Two files can be read when only one of them is new. Seen with EMQX 6.3.3: 119 new connections during a renewal, and none failed | Two files, or a restart of the broker, which ends every connection |
 | A-17 | The worker looks at the certificate that the broker serves, not the renewer at the one that it made | The renewer has no network to tell anybody. And a new certificate that the broker didn't take is noticed too | An alarm from the renewer |
+| A-18 | Without a person, the cloud acts only on what a device tries under another's name | The broker takes the name from the certificate, so nobody else can be the cause, and no healthy device does it. When the database is away, the broker refuses each device its own topics too: acting on that would hold every healthy device at once | Acting on every alarm, or on none |
 
 ## 3. A device's first connection
 

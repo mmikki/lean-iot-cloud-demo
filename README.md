@@ -50,7 +50,8 @@ passwords. Every key and password is made new for your installation.
    With `flood` it publishes more than its own limit allows, and says so.
    If the first report came too soon to show it all, the next one does, or run the command again.
 8. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
-   at once. Then look at the audit.
+   at once. Then look at the audit. The cloud does it without you to a device that tries to publish or
+   to listen as another one. `./demo.sh down` and `ACT_BY_ITSELF=no ./demo.sh up` turn that off.
 
 `DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a

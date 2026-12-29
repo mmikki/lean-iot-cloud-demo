@@ -27,6 +27,8 @@ from .maintenance import Orders, piece
 from .quiet import Quiet
 from .rollout import Rollouts
 from .telemetry import TelemetrySink, readings
+from .watch import Watch
+from .watch import own as is_own
 
 # What a device gets when it is released for the first time: its telemetry
 # is off until the cloud turns it on.
@@ -73,6 +75,7 @@ class Handlers:
         self.db, self.sink, self.now = db, sink, now
         self.health = Health(db, alarm, self._health_interval)
         self.quiet = Quiet(db, alarm)
+        self.watch = Watch(db, alarm, audit, self.narrow)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
@@ -143,7 +146,9 @@ class Handlers:
         check("register", body)
         if body["serial"] != serial:
             answer, reason = "refused", "the serial number isn't the certificate's"
-            alarm(self.db, serial, "serial_mismatch", f"it registers as {body['serial']}")
+            # A mistake at the factory does it too, so it isn't shut out for that.
+            what = f"it registers as {body['serial']}"
+            alarm(self.db, serial, "serial_mismatch", what + self.watch.saw(serial, access, what, further=False))
         else:
             answer, reason = "hold", "not released"     # until the word below
         row = self.db.execute(
@@ -306,14 +311,29 @@ class Handlers:
 
     # --- What people must see ---------------------------------------------------------------
 
-    def refused(self, serial: str, topic: str) -> None:
-        """The broker refused a publish. A device that keeps to its gate never
-        tries one, so its software isn't what we think."""
-        if not SERIAL.fullmatch(serial):
+    def refused(self, serial: str, action: str, topic: str) -> None:
+        """The broker refused it a topic. A device that keeps to its gate never
+        tries one, so its software isn't what we think. Its own may be an old
+        message, or the broker without its database. Another's never is."""
+        own = is_own(serial, topic)
+        if not SERIAL.fullmatch(serial) or (own and action != "publish"):
             return
         with self.db.transaction():
-            if self._lock(serial) != "blocked":
-                alarm(self.db, serial, "refused_publish", f"it tried to publish to {topic[:200]}")
+            access = self._lock(serial)
+            if access != "blocked":
+                what = f"it tried to {'publish' if action == 'publish' else 'listen'} to {topic[:200]}"
+                more = "" if own else self.watch.saw(serial, access, what, further=True)
+                alarm(self.db, serial, "refused_publish" if action == "publish" else "refused_subscribe", what + more)
+
+    def narrow(self, serial: str, access: str, reason: str) -> None:
+        self.db.execute("UPDATE platform.device SET access = %s, access_reason = %s, access_at = now(), access_asked = now() "
+                        "WHERE serial = %s", (access, reason, serial))
+        self.registration_ends(serial)
+
+    def registration_ends(self, serial: str) -> None:
+        """No command goes on the strength of a registration from before."""
+        self.db.execute("UPDATE platform.registration r SET answer = 'hold', answered_at = now() FROM platform.device d "
+                        "WHERE d.registration = r.id AND d.serial = %s AND r.answer = 'stored'", (serial,))
 
     def silent(self) -> None:
         """Connected and registered a while ago, and no word of its

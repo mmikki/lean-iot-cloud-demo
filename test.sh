@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 ACT_MOST=100 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -59,7 +59,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -131,7 +131,7 @@ podman stop -t 5 ${p}_db_1 >/dev/null
 start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null
 start database_restarted py tests/system/restart.py -m after; finish
-start sign_in py tests/system/late_sign_in.py; finish
+start sign_in py tests/system/late_sign_in.py; start healthy py tests/system/healthy.py; finish
 
 podman ps -a > $out/containers.log 2>&1 || true
 for part in web db worker emqx boards model; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done

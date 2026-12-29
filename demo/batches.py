@@ -19,6 +19,7 @@ from .requests import NEWER, Refused, Requests
 
 log = logging.getLogger("batches")
 QUIET_DOWN_S = 1        # from the word `hold` to the narrower rules: what a device sent before it has arrived
+SUSPECT = "It was held or shut out without a person. Look at it, and decide about it alone"
 NARROWS = {"hold": "limited", "block": "blocked"}
 
 
@@ -76,7 +77,7 @@ class Batches:
                                    "AND p.state = 'waiting' AND b.id = p.batch RETURNING d.serial::text, b.created_by",
                                    (NARROWS[action], reason, batch)).fetchall()
             for serial, who in rows:
-                self.requests.registration_ends(serial)
+                self.requests.handlers.registration_ends(serial)
                 audit(self.db, who, f"{action}_done", serial, batch=batch, reason=reason)
             self._stage(batch, "going")
 
@@ -102,6 +103,8 @@ class Batches:
                 except BrokerError as e:
                     state, result = "failed", f"The access rules are changed, but {e}. Ask again, for this one alone."
                     audit(self.db, who, f"{action}_failed", serial, batch=batch, why=result)
+            elif not newer and self.requests.handlers.watch.suspect(serial):
+                result = SUSPECT
             elif not newer:
                 more, state, result = self.requests.carry_out(action, serial, {"reason": reason}, who, asked, batch=batch)
                 sends += more

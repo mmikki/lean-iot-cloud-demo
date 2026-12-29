@@ -103,11 +103,12 @@ def test_a_device_that_asks_whether_we_hear_it_is_answered(cloud, device):
 
 
 def test_a_serial_number_that_isnt_the_certificates_is_refused(cloud, device):
-    """REG-2"""
+    """REG-2. It is then held (demo/watch.py): it connects again, and registers as itself."""
     d = device("T-REG-2")
-    d.answer = None
+    words = []
+    d.on_answer = words.append
     d.publish("register", d.registration(d.core.limits.announce(), serial="DEMO-0001"))
-    until(lambda: d.answer == "refused")
+    until(lambda: words == ["refused", "hold"])
     assert "DEMO-0001" in cloud.alarms(d.serial)["serial_mismatch"]["detail"]
 
 

@@ -19,7 +19,9 @@ is listed under "Unreleased", and so is each move to a new release of
 - `./demo.sh break DEMO-0002 flood`: a device that publishes more than its own
   limit allows, and says so in its health report.
 - `MODEL-0001` no longer stays held after a reconnect if its registration was
-  lost on the way: it sends its configuration only once that is answered.
+  lost on the way: it sends its configuration only once that is answered. Nor
+  if the answer `stored` was lost: it asks until it hears that, as the real
+  client does.
 - A new alarm, `quiet`: a device hasn't been connected for 36 hours, or is
   connected and its checks have stopped for as long. The devices `DEMO-...` send
   such a check twice a day. **An existing installation must be made anew,** as the

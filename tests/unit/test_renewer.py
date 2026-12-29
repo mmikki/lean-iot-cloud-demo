@@ -1,16 +1,12 @@
 """device/renewer.py: a new key each time, in one file with its certificate, and the old one stays when anything fails."""
 
 import os
-import sys
-from pathlib import Path
 
 import pytest
+import renewer
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization as ser
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "device"))
-import renewer  # noqa: E402
-from factory import new_ca, write_pair  # noqa: E402
+from factory import new_ca, write_pair
 
 
 @pytest.fixture

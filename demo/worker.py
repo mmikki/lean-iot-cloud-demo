@@ -28,6 +28,7 @@ log = logging.getLogger("worker")
 SECRETS = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
 PRESENCE = "$SYS/brokers/+/clients/#"
 BAN_SYNC_S = int(os.environ.get("BAN_SYNC_S", "60"))
+LOOK_S = int(os.environ.get("LOOK_S", "15"))      # for who is silent
 REFUSED = "demo/refused"         # the rule in broker/emqx.conf sends these
 
 
@@ -41,6 +42,7 @@ class Worker:
         self.stopping = stopping
         self.connected = False
         self.broker_up = False      # connected, and our subscriptions accepted
+        self.know_who_is_here = False
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "worker", protocol=mqtt.MQTTv5, manual_ack=True)
@@ -67,7 +69,7 @@ class Worker:
             log.info("connected to the broker")
 
     def _disconnected(self, _client, _userdata, _flags, reason, _properties) -> None:
-        self.connected = self.broker_up = False
+        self.connected = self.broker_up = self.know_who_is_here = False
         log.warning("disconnected from the broker: %s", reason)
 
     def _message(self, _client, _userdata, message) -> None:
@@ -135,19 +137,21 @@ class Worker:
                 if every("maintenance", 0.5):
                     self.send(handlers.maintenance())
             if every("beat", 2):
-                db.execute("INSERT INTO platform.worker (beat_at, broker) VALUES (now(), %s) ON CONFLICT (one) "
-                           "DO UPDATE SET beat_at = now(), broker = excluded.broker", (self.broker_up,))
+                beat(db, self.broker_up)
             if self.broker_up and every("resend", 10):
                 self.send(handlers.resend_config())
             if self.broker_up and every("bans", BAN_SYNC_S):
                 try:
                     requests.agree_on_who_is_shut_out()
                     self.see_who_is_here(db)
+                    self.know_who_is_here = True
                 except BrokerError as e:
                     log.warning("%s", e)
                     due["bans"] = time.monotonic() + 5
-            if every("silent", 15):
+            if every("silent", LOOK_S):
                 handlers.silent()
+                if self.know_who_is_here:       # or those who came while we were away would be quiet
+                    handlers.quiet.look()
             if every("tidy", 600):
                 tidy(db)
 
@@ -155,6 +159,15 @@ class Worker:
         here = self.api.connected()
         db.execute("UPDATE platform.device SET online = (serial = ANY(%s)) WHERE online <> (serial = ANY(%s))",
                    (list(here), list(here)))
+
+
+def beat(db: psycopg.Connection, broker: bool) -> None:
+    """Our sign of life. After more than an hour without the broker, `since` starts again: the devices couldn't be heard."""
+    db.execute("INSERT INTO platform.worker AS w (beat_at, broker, broker_at, since) "
+               "VALUES (now(), %(up)s, CASE WHEN %(up)s THEN now() END, now()) "
+               "ON CONFLICT (one) DO UPDATE SET beat_at = now(), broker = excluded.broker, "
+               "since = CASE WHEN excluded.broker AND (w.broker_at > now() - interval '1 hour') IS NOT TRUE THEN now() "
+               "ELSE w.since END, broker_at = coalesce(excluded.broker_at, w.broker_at)", {"up": broker})
 
 
 def tidy(db: psycopg.Connection) -> None:

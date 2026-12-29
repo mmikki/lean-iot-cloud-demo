@@ -88,6 +88,7 @@ M: must. S: should.
 |---|---|---|---|
 | REG-1 | M | 1 | A registration is stored before it is answered. A resent one stores nothing new. |
 | REG-2 | M | 1 | A registration whose serial number doesn't match its topic is refused, and raises an alarm. |
+| REG-3 | M | 4 | A device that hasn't been connected for 36 hours, or whose checks have stopped for as long, raises an alarm. Many at once raise one, and our own outage none. |
 | CMD-1 | M | 1 | A command goes only to a device whose current registration is answered `stored`, and has an ID and an expiry. |
 | CMD-2 | M | 1 | An unanswered command is sent again with the same ID until it is answered or expires. The operator sees which. |
 | TEL-1 | M | 1 | Telemetry from a released device is stored and shown on a small chart. |

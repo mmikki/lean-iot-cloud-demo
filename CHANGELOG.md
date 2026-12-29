@@ -20,3 +20,8 @@ is listed under "Unreleased", and so is each move to a new release of
   limit allows, and says so in its health report.
 - `MODEL-0001` no longer stays held after a reconnect if its registration was
   lost on the way: it sends its configuration only once that is answered.
+- A new alarm, `quiet`: a device hasn't been connected for 36 hours, or is
+  connected and its checks have stopped for as long. The devices `DEMO-...` send
+  such a check twice a day. **An existing installation must be made anew,** as the
+  database has new columns: `./demo.sh reset`, which deletes its keys and its
+  data, `./demo.sh images` and `./demo.sh up`.

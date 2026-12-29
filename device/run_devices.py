@@ -83,7 +83,8 @@ def device(home: Path) -> None:
                "--ca", str(HOME / "platform-ca.der"), "--module", "/usr/lib/softhsm/libsofthsm2.so",
                "--token", serial, "--key", "idevid", "--pin-file", str(home / "pin"), "--state-dir", str(home / "state"),
                "--register", "--reg-ack-timeout", "2000", "--io", "sim", "--session-expiry", "3600", "--health",
-               "--model", "demo-sensor"]
+               # Does the cloud still hear it? Twice a day. The monitor that would restart it isn't here.
+               "--monitor-check", os.environ.get("CHECK_S", "43200"), "--model", "demo-sensor"]
     while not stopping.is_set():
         has = fault(home)
         with noisy_modem() if has[0] == "modem" else contextlib.nullcontext([]) as more:

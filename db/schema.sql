@@ -43,6 +43,9 @@ CREATE TABLE platform.device (
     access_at     timestamptz NOT NULL DEFAULT now(),
     online        boolean NOT NULL DEFAULT false,
     seen_at       timestamptz,
+    away_at       timestamptz,              -- since when it isn't connected. NULL: it is, or it never was
+    check_at      timestamptz,              -- its last check: does the cloud still hear it? NULL: it never sent one
+    quiet_at      timestamptz,              -- when we noticed that it is quiet, and told a person (demo/quiet.py)
     health        text CHECK (health IN ('well', 'problem', 'not_working', 'silent')),     -- NULL: it never told
     -- The newest registration's: what the device is, and its build's limits.
     registration  bigint,
@@ -64,6 +67,15 @@ CREATE TABLE platform.registration (
     UNIQUE (serial, req)                    -- a resent registration stores nothing new
 );
 ALTER TABLE platform.device ADD FOREIGN KEY (registration) REFERENCES platform.registration;
+
+-- `online` is written in several places, and away_at must follow in each.
+CREATE FUNCTION platform.note_away() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.away_at := CASE WHEN NEW.online THEN NULL ELSE now() END;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER away BEFORE UPDATE OF online ON platform.device
+    FOR EACH ROW WHEN (NEW.online <> OLD.online) EXECUTE FUNCTION platform.note_away();
 
 -- --- What operators ask for ------------------------------------------------------
 -- The web part only writes rows here; the worker does the work.
@@ -352,7 +364,9 @@ CREATE INDEX presence_recent ON platform.presence (serial, event, at);
 CREATE TABLE platform.worker (              -- one row: the worker's sign of life
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
     beat_at timestamptz NOT NULL,
-    broker  boolean NOT NULL                -- connected to it
+    broker  boolean NOT NULL,               -- connected to it
+    broker_at timestamptz,                  -- the last beat at which it was
+    since   timestamptz NOT NULL            -- we have heard the devices since then, but for less than an hour at a time
 );
 
 -- --- Telemetry ---------------------------------------------------------------------

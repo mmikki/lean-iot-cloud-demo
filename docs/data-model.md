@@ -39,6 +39,8 @@ erDiagram
         boolean expected
         access access "limited, released, blocked"
         boolean online
+        timestamptz away_at "since when it isn't"
+        timestamptz check_at "its last check"
     }
     registration {
         text req "unique for the device"
@@ -65,8 +67,13 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
-who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
+
+**When a device is quiet** ([quiet.py](../demo/quiet.py)): it hasn't been connected for 36 hours, or it is released and connected, has
+sent a check before, and since then neither a check nor a registration came for 36 hours. A registration counts, because the client
+puts its next check off after each answer. `device.quiet_at` remembers that a person was told: an alarm that is closed doesn't come
+again for the same silence.
 
 ## 3. A device's access
 

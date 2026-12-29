@@ -24,6 +24,7 @@ from . import config_store
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
 from .health import Health, configured
 from .maintenance import Orders, piece
+from .quiet import Quiet
 from .rollout import Rollouts
 from .telemetry import TelemetrySink, readings
 
@@ -71,6 +72,7 @@ class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
         self.health = Health(db, alarm, self._health_interval)
+        self.quiet = Quiet(db, alarm)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
@@ -220,6 +222,7 @@ class Handlers:
         ident = read_json(payload, 256).get("id")
         if not isinstance(ident, str) or not COMMAND_ID.fullmatch(ident):
             raise Invalid("a check without an ID")
+        self.db.execute("UPDATE platform.device SET check_at = now() WHERE serial = %s", (serial,))
         return [Send(f"c2d/{serial}/check/ack", _json({"id": ident}))]
 
     # --- Configuration --------------------------------------------------------------

@@ -113,6 +113,7 @@ class Broker:
 def alone():
     """The handlers, in a transaction that is never committed: the real worker sees nothing of it."""
     with psycopg.connect(host="db", dbname="demo", user="postgres", password=MADE["passwords"]["admin"]) as db:
+        db.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ      # nor do we see whom it holds meanwhile
         db.execute("DELETE FROM platform.audit WHERE action LIKE '%by_itself'")
         yield Handlers(db, None)
         db.rollback()

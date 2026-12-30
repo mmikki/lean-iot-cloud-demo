@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/domains/readings.schema.json",
+  "title": "Reconciled domain: readings",
+  "description": "A draft: only `iotc-ref --site-dir` takes it, and leaves it for a store. The content of the `readings` domain, a CBOR map: which of the devices' messages a site's store takes, and how long each may wait before it is sent (docs/site-contract.md, section 4.6). The gateway also checks what a schema can't, and refuses the whole content: no two filters can match one topic, and none can match `site/batch`, `site/state`, or any device's `register`, `cfg/...` or `health`. The empty map is the content of a domain that nobody has configured: a store that had one goes on with it, and one that never had takes nothing.",
+  "type": "object",
+  "properties": {
+    "topics": {
+      "description": "By topic filter, below `d2c/`: a serial number or `+`, and the rest.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^(\\+|[A-Za-z0-9._:-]{1,64})(/([^/+#\\u0000-\\u001f]+|\\+))*(/([^/+#\\u0000-\\u001f]+|\\+|#))$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "wait_ms"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "wait_ms": {
+            "description": "The longest that a reading waits for its batch to fill. A full batch goes at once.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000
+          },
+          "live_ms": {
+            "description": "The same while the site is live. Left out: `wait_ms` then too.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000
+          }
+        }
+      }
+    },
+    "live_until": {
+      "description": "The site is live until then: seconds since 1970-01-01, UTC. It ends by itself, so nobody can forget it. Left out, or passed: not live. A gateway whose clock isn't set takes it as not passed.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "dependencies": {
+    "live_until": [
+      "topics"
+    ]
+  },
+  "additionalProperties": false,
+  "examples": [
+    {},
+    {
+      "topics": {
+        "+/telemetry": {
+          "wait_ms": 600000,
+          "live_ms": 250
+        },
+        "+/event": {
+          "wait_ms": 250
+        },
+        "GW-0001/plant/#": {
+          "wait_ms": 60000,
+          "live_ms": 250
+        }
+      }
+    },
+    {
+      "topics": {
+        "+/telemetry": {
+          "wait_ms": 600000,
+          "live_ms": 250
+        },
+        "+/event": {
+          "wait_ms": 250
+        }
+      },
+      "live_until": 1798632000
+    }
+  ]
+}

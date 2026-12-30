@@ -80,6 +80,8 @@ what that means for production.
 | A-16 | A certificate and its key are one file, replaced in one step. The broker reads it again by itself, at most two minutes later | Two files can be read when only one of them is new. Seen with EMQX 6.3.3: 119 new connections during a renewal, and none failed | Two files, or a restart of the broker, which ends every connection |
 | A-17 | The worker looks at the certificate that the broker serves, not the renewer at the one that it made | The renewer has no network to tell anybody. And a new certificate that the broker didn't take is noticed too | An alarm from the renewer |
 | A-18 | Without a person, the cloud acts only on what a device tries under another's name | The broker takes the name from the certificate, so nobody else can be the cause, and no healthy device does it. When the database is away, the broker refuses each device its own topics too: acting on that would hold every healthy device at once | Acting on every alarm, or on none |
+| A-19 | A site's devices are known to one file, which takes the gateway's name off a topic and puts it on again ([site.md](site.md)) | The rest of the worker handles a device in the same way, whichever way it came | A second handler for sites, or a copy of the devices' code in the gateway |
+| A-20 | A gateway's word counts for the devices of its own site only, by our database, and gives nobody a right | A gateway that is broken into can then lie about its own site, and nothing else | Trusting the topic, as the broker lets a gateway publish anything below its name |
 
 ## 3. A device's first connection
 

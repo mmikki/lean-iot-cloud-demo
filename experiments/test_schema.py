@@ -29,7 +29,7 @@ def as_role():
 ASK = "INSERT INTO platform.request (kind, serial, requested_by) VALUES (%s, 'SN-9', %s)"
 
 
-@pytest.mark.parametrize("kind", ["release", "block", "unblock"])
+@pytest.mark.parametrize("kind", ["release", "block", "unblock", "move"])
 def test_only_a_releaser_may_ask_for_these(as_role, kind):
     with pytest.raises(errors.InsufficientPrivilege):
         as_role("demo_web", ASK, kind, "olli")
@@ -52,6 +52,9 @@ def test_only_one_who_operates_may_send_a_command(as_role):
 
 @pytest.mark.parametrize("role, sql", [
     ("demo_web", "UPDATE platform.device SET access = 'released'"),
+    ("demo_web", "UPDATE platform.device SET site = NULL"),
+    ("demo_web", "INSERT INTO platform.site VALUES ('site-9')"),
+    ("demo_worker", "INSERT INTO platform.site VALUES ('site-9')"),
     ("demo_web", "INSERT INTO platform.request (kind, serial, requested_by, state) VALUES ('hold', 'SN-9', 'olli', 'done')"),
     ("demo_web", "UPDATE platform.operator SET can_release = true"),
     ("demo_web", "INSERT INTO telemetry.reading VALUES ('SN-9', now(), 'x', 1)"),
@@ -91,6 +94,17 @@ def test_a_name_that_is_no_serial_number_opens_nothing(as_role, name):
     assert as_role("demo_emqx", "SELECT * FROM broker.rules('devices', %s)", name) == []
     with pytest.raises(errors.CheckViolation):
         as_role("demo_worker", "INSERT INTO platform.device (serial, expected) VALUES (%s, false)", name)
+
+
+def test_what_a_site_can_have(as_role):
+    as_role("postgres", "INSERT INTO platform.site VALUES ('site-9')")
+    with pytest.raises(errors.CheckViolation):      # a gateway of nothing
+        as_role("demo_worker", "UPDATE platform.device SET gateway = true WHERE serial = 'SN-9'")
+    assert as_role("demo_worker", "UPDATE platform.device SET gateway = true, site = 'site-9' WHERE serial = 'SN-9'") == 1
+    with pytest.raises(errors.CheckViolation):      # the name of the site itself in its topics
+        as_role("demo_worker", "INSERT INTO platform.device (serial, expected, site) VALUES ('site', true, 'site-9')")
+    with pytest.raises(errors.ForeignKeyViolation):
+        as_role("demo_worker", "UPDATE platform.device SET site = 'site-8' WHERE serial = 'SN-9'")
 
 
 def test_one_open_alarm_of_a_kind(as_role):

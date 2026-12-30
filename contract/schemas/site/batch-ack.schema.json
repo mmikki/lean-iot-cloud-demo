@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/site/batch-ack.schema.json",
+  "title": "The answer to a batch",
+  "description": "On c2d/{gateway}/fwd/site/batch/ack: the cloud has committed every reading of the batch to its database, but the refused ones, and the store may delete them (docs/site-contract.md, section 4.3). A store ignores the answer to another store.",
+  "type": "object",
+  "required": [
+    "v",
+    "store",
+    "id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "../common.schema.json#/definitions/formatVersion"
+    },
+    "store": {
+      "$ref": "common.schema.json#/definitions/store"
+    },
+    "id": {
+      "$ref": "common.schema.json#/definitions/number"
+    },
+    "refused": {
+      "description": "The readings that the cloud will never take, however often they are sent. Left out: none. A reason that may pass, such as a device that the cloud doesn't know yet, is no reason to refuse.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "seq",
+          "why"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "seq": {
+            "$ref": "common.schema.json#/definitions/number"
+          },
+          "why": {
+            "description": "topic: not one that a store may carry, such as a registration. too_large: over what the cloud takes for one reading. conflict: the cloud has another reading with this number, so the store must make itself a new name.",
+            "enum": [
+              "topic",
+              "too_large",
+              "conflict"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "store": "5b1fd20c9a7e4410",
+      "id": 118
+    },
+    {
+      "v": 1,
+      "store": "5b1fd20c9a7e4410",
+      "id": 119,
+      "refused": [
+        {
+          "seq": 90230,
+          "why": "too_large"
+        }
+      ]
+    }
+  ]
+}

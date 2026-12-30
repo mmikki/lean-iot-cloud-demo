@@ -1,0 +1,108 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/recon/domains/site.schema.json",
+  "title": "Reconciled domain: site",
+  "description": "A draft: only `iotc-ref --site-dir` takes it, and leaves it for a site program. The content of the `site` domain, a CBOR map: the pack list, which gateways and devices belong together at a site (docs/site-contract.md, section 5). Both of a site's gateways have the same content, and so the same hash. The gateway also checks what a schema can't, and refuses the whole content: its own serial number is in `gateways`, and no name is in both. The empty map is the content of a domain that nobody has configured: a gateway that had a list goes on with it, and one that never had lets nobody in. To shut everybody out, send a list without devices.",
+  "type": "object",
+  "properties": {
+    "site": {
+      "description": "The site's name in the cloud's database.",
+      "$ref": "https://lean-c-iot-client.example/api/schemas/common.schema.json#/definitions/serial"
+    },
+    "gateways": {
+      "description": "The site's gateways, by serial number.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 8,
+      "propertyNames": {
+        "allOf": [
+          {
+            "$ref": "https://lean-c-iot-client.example/api/schemas/common.schema.json#/definitions/serial"
+          },
+          {
+            "not": {
+              "const": "site"
+            }
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/gateway"
+      }
+    },
+    "devices": {
+      "description": "The devices that the local broker lets in, by serial number. A device that isn't here is refused.",
+      "type": "object",
+      "propertyNames": {
+        "allOf": [
+          {
+            "$ref": "https://lean-c-iot-client.example/api/schemas/common.schema.json#/definitions/serial"
+          },
+          {
+            "not": {
+              "const": "site"
+            }
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/device"
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "maxProperties": 0
+    },
+    {
+      "required": [
+        "site",
+        "gateways",
+        "devices"
+      ]
+    }
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "gateway": {
+      "type": "object",
+      "maxProperties": 0
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "released": {
+          "description": "The device may use all its own topics. Left out: it is limited, and may register, take its configuration and an update, and report its health (docs/cloud-guide.md, section 2). Only the cloud releases a device.",
+          "const": true
+        }
+      }
+    }
+  },
+  "examples": [
+    {},
+    {
+      "site": "site-12",
+      "gateways": {
+        "GW-0001": {},
+        "GW-0002": {}
+      },
+      "devices": {
+        "SN-0001": {
+          "released": true
+        },
+        "SN-0002": {
+          "released": true
+        },
+        "SN-0042": {}
+      }
+    },
+    {
+      "site": "site-12",
+      "gateways": {
+        "GW-0001": {}
+      },
+      "devices": {}
+    }
+  ]
+}

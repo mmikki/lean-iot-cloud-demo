@@ -59,7 +59,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch sites untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.

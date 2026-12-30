@@ -10,6 +10,7 @@ import math
 import re
 from pathlib import Path
 
+import dcbor
 from jsonschema import Draft7Validator, FormatChecker
 from referencing import Registry, Resource
 
@@ -66,6 +67,21 @@ def check_known(name: str, message) -> None:
             raise Invalid(f"{name}: {error.message[:200]}")
         if not all(NEW_NAME.fullmatch(n) for n in new):
             raise Invalid(f"{name}: {error.message[:200]}")
+
+
+def read_cbor(payload: bytes, limit: int = 65536) -> dict:
+    """A message of the configuration's CBOR."""
+    if len(payload) > limit:
+        raise Invalid("too large")
+    try:
+        message = dcbor.decode(payload)
+        if dcbor.encode(message) != payload:
+            raise Invalid("not deterministic CBOR")
+    except Invalid:
+        raise
+    except Exception as e:      # the decoder is the proof of concept's: it raises what it meets
+        raise Invalid(f"not CBOR: {type(e).__name__}") from None
+    return message
 
 
 def read_json(payload: bytes, limit: int = 8192) -> dict:

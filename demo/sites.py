@@ -1,0 +1,208 @@
+"""The site service (docs/site.md, section 5): the devices of a site, which reach the cloud through its gateway. It takes the
+gateway's name off a message's topic and puts it on again, decides for whom a gateway may speak, and makes the list by which the
+site lets its devices in. What a gateway says is its word, not a proof: nothing here gives a device a right because of it."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+
+import dcbor
+from cloud import Cloud
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+
+from .contract import SERIAL, Invalid, cbor_as_json, check, read_cbor
+from .quiet import over
+
+log = logging.getLogger("sites")
+LIST = "site"               # the list's domain on a gateway, and in a topic the site itself in place of a device
+SCHEMA = 1                  # the list's
+MOST_STATE = 16384          # the forwarder's own limit
+SETTLES_S = 60              # a list that isn't in use this long after we gave it is an alarm
+NO_STATE_S = 2400           # the site program sends one every 15 minutes
+
+# What a gateway gets when it is released for the first time: what to carry (the client's docs/site-contract.md, section 2.1).
+# The readings go one by one, as the site has no store yet.
+RULES = {"rules": [
+    {"name": "register", "dir": "up", "from": "+/register", "to": "{1}/register"},
+    {"name": "config", "dir": "up", "from": "+/cfg/#", "to": "{1}/cfg/{#}"},
+    {"name": "health", "dir": "up", "from": "+/health", "to": "{1}/health"},
+    {"name": "reply", "dir": "up", "from": "+/reply", "to": "{1}/reply"},
+    {"name": "firmware", "dir": "up", "from": "+/fw/get", "to": "{1}/fw/get"},
+    {"name": "check", "dir": "up", "from": "+/check", "to": "{1}/check"},
+    {"name": "telemetry", "dir": "up", "from": "+/telemetry", "to": "{1}/telemetry"},
+    {"name": "event", "dir": "up", "from": "+/event", "to": "{1}/event"},
+    {"name": "state", "dir": "up", "from": "site/state", "to": "site/state"},
+    {"name": "down", "dir": "down", "from": "#", "to": "{#}"}]}
+
+# A device that came by a gateway is as near as that is: nobody tells us whether it is connected at the site.
+HERE = """
+    UPDATE platform.device d SET online = w.here FROM (
+        SELECT d.serial, g.online AND g.access = 'released' AND coalesce(gr.answer = 'stored', false)
+            AND coalesce(g.site = d.site, false) AND d.access <> 'blocked' AS here
+        FROM platform.device d JOIN platform.registration r ON r.id = d.registration
+        JOIN platform.device g ON g.serial = r.via LEFT JOIN platform.registration gr ON gr.id = g.registration) w
+    WHERE w.serial = d.serial AND d.online <> w.here"""
+
+
+class Sites:
+    def __init__(self, db: Connection, alarm, audit, one_device):
+        """`one_device(serial)`: its configuration, to change (handlers.py)."""
+        self.db, self.alarm, self.audit, self.one_device = db, alarm, audit, one_device
+
+    # --- For whom a gateway may speak -----------------------------------------------
+
+    def speaks_for(self, gateway: str, parts: list[str]) -> bool:
+        """`parts`: the topic behind `fwd/`. A device that isn't of its site is an alarm, and no more: one that has just been
+        moved to another site still has messages on their way, so a healthy gateway can do it too."""
+        if len(parts) < 2 or not SERIAL.fullmatch(parts[0]) or parts[0] == LIST:
+            raise Invalid("nothing that a gateway may send")
+        site = self.site_of(gateway)
+        ours = site is not None and self.db.execute(
+            "SELECT EXISTS (SELECT 1 FROM platform.device WHERE serial = %s AND site = %s AND NOT gateway)",
+            (parts[0], site)).fetchone()[0]
+        if not ours:
+            self.alarm(self.db, gateway, "not_its_device", f"it sent {'/'.join(parts)[:200]}, and " + (
+                "is no gateway of a site" if site is None else f"that is no device of its site, {site}") + ". It is dropped")
+        return ours
+
+    def site_of(self, gateway: str) -> str | None:
+        row = self.db.execute("SELECT site::text FROM platform.device WHERE serial = %s AND gateway", (gateway,)).fetchone()
+        return row and row[0]
+
+    # --- The way to a device --------------------------------------------------------
+
+    def routed(self, sends: list) -> list:
+        """Each by the way that the device's newest registration came. The only place that knows of two ways."""
+        out = []
+        for s in sends:
+            root, serial, rest = s.topic.split("/", 2)
+            via, open_ = self.db.execute(
+                "SELECT r.via::text, r.via IS NULL OR coalesce(g.site = d.site, false) FROM platform.device d "
+                "LEFT JOIN platform.registration r ON r.id = d.registration LEFT JOIN platform.device g ON g.serial = r.via "
+                "WHERE d.serial = %s", (serial,)).fetchone() or (None, True)
+            if not open_:
+                log.info("nothing to %s: it has left the site of %s", serial, via)
+            else:
+                out.append(s if via is None else dataclasses.replace(s, topic=f"{root}/{via}/fwd/{serial}/{rest}"))
+        return out
+
+    def moved(self, serial: str) -> bool:
+        """Whether it came by a gateway that isn't its site's any more. It must register again then, by its new way."""
+        return self.db.execute(
+            "UPDATE platform.device d SET online = false FROM platform.registration r, platform.device g WHERE d.serial = %s "
+            "AND r.id = d.registration AND g.serial = r.via AND d.site IS DISTINCT FROM g.site RETURNING 1",
+            (serial,)).fetchone() is not None
+
+    # --- The list -------------------------------------------------------------------
+
+    def step(self) -> list:
+        """The lists, where something in them has changed: many changes together make one. And who is connected."""
+        self.db.execute(HERE)
+        sends = []
+        for gateway, site, has in self.db.execute(
+                "SELECT d.serial::text, d.site::text, c.desired_hash FROM platform.device d LEFT JOIN platform.config_domain c "
+                "ON c.serial = d.serial AND c.domain = %s WHERE d.gateway AND d.site IS NOT NULL AND d.access = 'released' "
+                "ORDER BY d.serial", (LIST,)).fetchall():
+            if has is None or has != _hash(self.list_of(site)):
+                with self.db.transaction():
+                    self.db.execute("SELECT 1 FROM platform.device WHERE serial = %s FOR UPDATE", (gateway,))
+                    with self.one_device(gateway) as cloud:
+                        self.give(cloud, gateway, site)
+                sends += cloud.sends(gateway)
+        return sends
+
+    def list_of(self, site: str) -> dict:
+        """A device that is shut out isn't in it. A new or a held one is, without a release."""
+        gateways, devices = {}, {}
+        for serial, gateway, access in self.db.execute(
+                "SELECT serial::text, gateway, access::text FROM platform.device "
+                "WHERE site = %s AND access <> 'blocked'", (site,)):
+            if gateway:
+                gateways[serial] = {}
+            else:
+                devices[serial] = {"released": True} if access == "released" else {}
+        return {"site": site, "gateways": gateways, "devices": devices}
+
+    def give(self, cloud: Cloud, gateway: str, site: str) -> None:
+        """What we want the gateway to have. If somebody must decide about the domain first, it goes after that."""
+        new, old = self.list_of(site), cloud.devices[gateway].desired.get(LIST)
+        check(f"recon/domains/{LIST}", new)
+        try:
+            cloud.desire(gateway, LIST, SCHEMA, new)
+        except ValueError as e:
+            self._once(gateway, "site_list", f"its list can't be sent: {e}")
+            return
+        less = _released(old[1]) - _released(dcbor.encode(new)) if old else set()
+        self.db.execute("UPDATE platform.device SET unlisted_at = now() WHERE serial = ANY(%s)", (list(less),))
+        self.db.execute("INSERT INTO platform.site_state (gateway) VALUES (%s) "
+                        "ON CONFLICT (gateway) DO UPDATE SET list_at = now()", (gateway,))
+        self.audit(self.db, "worker", "list_made", gateway, site=site, devices=len(new["devices"]),
+                   released=sum(1 for d in new["devices"].values() if d))
+
+    def lets_in(self, serial: str, gateway: str) -> bool:
+        """Whether the site uses a list that has this device released, as its state says. Not one from before a list that
+        took the release back: the site may not have heard of that yet."""
+        row = self.db.execute(
+            "SELECT c.bytes FROM platform.site_state s JOIN platform.device g ON g.serial = s.gateway "
+            "JOIN platform.device d ON d.serial = %s AND d.site = g.site "
+            "JOIN platform.config_content c ON c.domain = %s AND c.schema = %s AND c.hash = decode(s.body->>'list', 'hex') "
+            "WHERE s.gateway = %s AND (d.unlisted_at IS NULL OR s.received_at > d.unlisted_at)",
+            (serial, LIST, SCHEMA, gateway)).fetchone()
+        return row is not None and serial in _released(row[0])
+
+    # --- The site's state ------------------------------------------------------------
+
+    def state(self, gateway: str, payload: bytes) -> list[str]:
+        """Keeps it, and returns the devices that may have waited for it."""
+        if self.site_of(gateway) is None:
+            raise Invalid("a site's state, from no gateway of one")
+        body = cbor_as_json(read_cbor(payload, MOST_STATE))
+        check("site/state", body)
+        self.db.execute("INSERT INTO platform.site_state (gateway, received_at, body) VALUES (%s, clock_timestamp(), %s) "
+                        "ON CONFLICT (gateway) DO UPDATE SET received_at = excluded.received_at, body = excluded.body",
+                        (gateway, Jsonb(body)))
+        over(self.db, [gateway], "no_site_state", "heard again")
+        if self.db.execute("SELECT EXISTS (SELECT 1 FROM platform.config_domain WHERE serial = %s AND domain = %s "
+                           "AND encode(desired_hash, 'hex') = %s)", (gateway, LIST, body["list"])).fetchone()[0]:
+            over(self.db, [gateway], "site_list", "it uses our list now")
+        return [s for s, in self.db.execute(
+            "SELECT d.serial::text FROM platform.device d JOIN platform.registration r ON r.id = d.registration "
+            "WHERE r.via = %s AND r.answer = 'hold' AND d.access = 'released' ORDER BY d.serial", (gateway,))]
+
+    def look(self) -> None:
+        """The gateway is connected, but the site doesn't do what we want, or its program stands still."""
+        for gateway, silent, uses in self.db.execute(
+                "SELECT g.serial::text, greatest(s.received_at, s.list_at, r.received_at) < now() - make_interval(secs => %s), "
+                "s.body->>'list' FROM platform.site_state s JOIN platform.device g ON g.serial = s.gateway "
+                "JOIN platform.registration r ON r.id = g.registration "
+                "LEFT JOIN platform.config_domain c ON c.serial = g.serial AND c.domain = %s "
+                "WHERE g.online AND g.access = 'released' AND (greatest(s.received_at, s.list_at, r.received_at) < now() - "
+                "make_interval(secs => %s) OR (s.body IS NOT NULL AND s.body->>'list' IS DISTINCT FROM "
+                "encode(c.desired_hash, 'hex') AND greatest(s.list_at, r.received_at) < now() - make_interval(secs => %s)))",
+                (NO_STATE_S, LIST, NO_STATE_S, SETTLES_S)).fetchall():
+            if silent:
+                self._once(gateway, "no_site_state", f"it is connected, and has said nothing of its site for {NO_STATE_S // 60} "
+                                                     "minutes: does the site's program run?")
+            else:
+                self._once(gateway, "site_list", f"its site uses another list than ours ({uses or 'none'}), {SETTLES_S} s "
+                                                 "after it could have ours. Who is let in there isn't what we think")
+
+    def _once(self, gateway: str, kind: str, detail: str) -> None:
+        self.db.execute("INSERT INTO platform.alarm (serial, kind, detail) VALUES (%s, %s, %s) "
+                        "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (gateway, kind, detail))
+
+
+def _hash(content: dict) -> bytes:
+    from recon import h
+    return h(dcbor.encode(content))
+
+
+def _released(content: bytes) -> set[str]:
+    """Those whom a list releases. It may be one that was made on site: anything can be in it."""
+    try:
+        devices = dcbor.decode(content)["devices"]
+        return {s for s, d in devices.items() if d.get("released") is True}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set()

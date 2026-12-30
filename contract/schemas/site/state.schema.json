@@ -1,0 +1,205 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/site/state.schema.json",
+  "title": "The site's state, as a gateway sees it",
+  "description": "On d2c/{gateway}/fwd/site/state: what the cloud can't see by itself (docs/site-contract.md, section 6). A report, not a proof. Whole each time: a later one replaces an earlier one.",
+  "type": "object",
+  "required": [
+    "v",
+    "at",
+    "list",
+    "devices"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "../common.schema.json#/definitions/formatVersion"
+    },
+    "at": {
+      "$ref": "common.schema.json#/definitions/time"
+    },
+    "active": {
+      "description": "Whether this gateway has the site's address, at a site with two. Left out: there is only one.",
+      "type": "boolean"
+    },
+    "list": {
+      "description": "The hash of the `site` domain's content that the local broker uses now (RCN-6). It differs from the one in the state report (RCN-7) until the broker has taken it. null: none yet, so nobody is let in.",
+      "oneOf": [
+        {
+          "$ref": "../recon/common.schema.json#/definitions/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "readings": {
+      "description": "The hash of the `readings` domain's content that the store uses now. null: none yet, so it takes nothing. Left out: there is no store.",
+      "oneOf": [
+        {
+          "$ref": "../recon/common.schema.json#/definitions/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "live": {
+      "description": "Whether the site is live now (`live_until`). Left out: it isn't.",
+      "const": true
+    },
+    "devices": {
+      "type": "object",
+      "required": [
+        "connected"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "connected": {
+          "description": "The listed devices that are connected to the local broker now.",
+          "$ref": "common.schema.json#/definitions/count"
+        },
+        "refused": {
+          "description": "Devices with a genuine certificate that aren't on the list, and tried in the last 24 hours: the newest first.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "serial",
+              "since_s",
+              "last_s"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "serial": {
+                "$ref": "../common.schema.json#/definitions/serial"
+              },
+              "since_s": {
+                "description": "How long ago it came first.",
+                "$ref": "common.schema.json#/definitions/count"
+              },
+              "last_s": {
+                "description": "How long ago it came last.",
+                "$ref": "common.schema.json#/definitions/count"
+              }
+            }
+          }
+        },
+        "refused_more": {
+          "description": "How many more there are than `refused` has.",
+          "$ref": "common.schema.json#/definitions/count"
+        }
+      }
+    },
+    "store": {
+      "description": "Left out: the gateway has no store.",
+      "type": "object",
+      "required": [
+        "store",
+        "waiting",
+        "oldest_s",
+        "used_pct",
+        "dropped",
+        "set_aside",
+        "delay_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "$ref": "common.schema.json#/definitions/store"
+        },
+        "waiting": {
+          "description": "The readings that the cloud hasn't answered.",
+          "$ref": "common.schema.json#/definitions/count"
+        },
+        "oldest_s": {
+          "description": "How long the oldest of them has waited. 0: none waits.",
+          "$ref": "common.schema.json#/definitions/count"
+        },
+        "delay_ms": {
+          "description": "For the new readings answered in the last minute: the longest time from the gateway's receipt to the cloud's answer. null: none was.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "used_pct": {
+          "description": "How full the store is, of what it may use.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "dropped": {
+          "description": "The readings lost since the store was made, by why. They only rise, so a lost report loses nothing. full: the store had no room. expired: the device's own message expiry had passed. too_large: over what a batch can carry.",
+          "type": "object",
+          "required": [
+            "full",
+            "expired",
+            "too_large"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "full": {
+              "$ref": "common.schema.json#/definitions/count"
+            },
+            "expired": {
+              "$ref": "common.schema.json#/definitions/count"
+            },
+            "too_large": {
+              "$ref": "common.schema.json#/definitions/count"
+            }
+          }
+        },
+        "set_aside": {
+          "description": "The readings kept but not sent again: refused by the cloud, or never answered. Somebody must look at them.",
+          "$ref": "common.schema.json#/definitions/count"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "at": 1798624800000,
+      "list": "d4c939d937001a2968f88687bf88f7ff",
+      "devices": {
+        "connected": 37
+      }
+    },
+    {
+      "v": 1,
+      "at": 1798624800000,
+      "active": true,
+      "list": "d4c939d937001a2968f88687bf88f7ff",
+      "devices": {
+        "connected": 36,
+        "refused": [
+          {
+            "serial": "SN-0042",
+            "since_s": 4100,
+            "last_s": 12
+          }
+        ]
+      },
+      "store": {
+        "store": "5b1fd20c9a7e4410",
+        "waiting": 51840,
+        "oldest_s": 5184,
+        "used_pct": 3,
+        "dropped": {
+          "full": 0,
+          "expired": 0,
+          "too_large": 0
+        },
+        "set_aside": 1,
+        "delay_ms": 640
+      },
+      "readings": "8a3f0c55d1e94b7726c0be19f4a7d302",
+      "live": true
+    }
+  ]
+}

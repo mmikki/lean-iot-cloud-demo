@@ -33,6 +33,11 @@ CREATE TABLE platform.session (
 
 -- --- Devices -------------------------------------------------------------------
 
+-- A site whose devices reach the cloud through a gateway of its own (docs/site.md).
+CREATE TABLE platform.site (
+    name platform.serial PRIMARY KEY        -- the client's schema has the same letters for both
+);
+
 CREATE TYPE platform.access AS ENUM ('limited', 'released', 'blocked');
 
 CREATE TABLE platform.device (
@@ -52,7 +57,13 @@ CREATE TABLE platform.device (
     -- The newest registration's: what the device is, and its build's limits.
     registration  bigint,
     config_limits jsonb,
-    config_life   bigint                    -- the storage's life its reports are numbered in
+    config_life   bigint,                   -- the storage's life its reports are numbered in
+    site          platform.serial REFERENCES platform.site,     -- NULL: it comes to the cloud directly
+    gateway       boolean NOT NULL DEFAULT false,       -- it speaks for the other devices of its site
+    -- When a list was made that takes back its release at its site's broker: only a state from after it counts.
+    unlisted_at   timestamptz,
+    CHECK (NOT gateway OR site IS NOT NULL),
+    CHECK (site IS NULL OR serial <> 'site')            -- the site's own messages have this name in their topic
 );
 
 CREATE TABLE platform.registration (
@@ -66,9 +77,17 @@ CREATE TABLE platform.registration (
     -- We know what configuration it has on this connection: its digest was
     -- what we want, or its full report has come.
     config_known boolean NOT NULL DEFAULT false,
+    via          platform.serial REFERENCES platform.device,    -- the gateway it came by. NULL: directly
     UNIQUE (serial, req)                    -- a resent registration stores nothing new
 );
 ALTER TABLE platform.device ADD FOREIGN KEY (registration) REFERENCES platform.registration;
+
+CREATE TABLE platform.site_state (
+    gateway     platform.serial PRIMARY KEY REFERENCES platform.device,
+    list_at     timestamptz NOT NULL DEFAULT now(),     -- when we last gave it another list
+    received_at timestamptz,
+    body        jsonb                       -- its last state, checked against the client's schema. Its word, not a proof
+);
 
 -- `online` is written in several places, and away_at must follow in each.
 CREATE FUNCTION platform.note_away() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -82,7 +101,7 @@ CREATE TRIGGER away BEFORE UPDATE OF online ON platform.device
 -- --- What operators ask for ------------------------------------------------------
 -- The web part only writes rows here; the worker does the work.
 
-CREATE TYPE platform.request_kind AS ENUM ('release', 'hold', 'block', 'unblock', 'configure', 'resolve');
+CREATE TYPE platform.request_kind AS ENUM ('release', 'hold', 'block', 'unblock', 'configure', 'resolve', 'move');
 
 CREATE TABLE platform.request (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -152,7 +171,7 @@ BEGIN
     IF TG_TABLE_NAME = 'request' THEN
         asks := NEW.requested_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
-        allowed := CASE WHEN NEW.kind IN ('release', 'block', 'unblock') THEN who.can_release ELSE who.can_operate END;
+        allowed := CASE WHEN NEW.kind IN ('release', 'block', 'unblock', 'move') THEN who.can_release ELSE who.can_operate END;
     ELSIF TG_TABLE_NAME = 'batch' THEN
         asks := CASE WHEN TG_OP = 'INSERT' THEN NEW.created_by ELSE NEW.ended_by END;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
@@ -476,7 +495,7 @@ REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
 GRANT SELECT (name, can_operate, can_release, can_maintain) ON platform.operator TO demo_worker;
 
 GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_content,
-    platform.config_domain, platform.config_life, platform.alarm, platform.worker TO demo_worker;
+    platform.config_domain, platform.config_life, platform.alarm, platform.worker, platform.site_state TO demo_worker;
 GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
 GRANT DELETE ON platform.config_domain TO demo_worker;
 GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_worker;

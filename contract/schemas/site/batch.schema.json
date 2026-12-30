@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lean-c-iot-client.example/api/schemas/site/batch.schema.json",
+  "title": "A batch of readings",
+  "description": "On d2c/{gateway}/fwd/site/batch: readings from the gateway's store (docs/site-contract.md, section 4). A batch sent again has the same bytes.",
+  "type": "object",
+  "required": [
+    "v",
+    "store",
+    "id",
+    "readings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "../common.schema.json#/definitions/formatVersion"
+    },
+    "store": {
+      "$ref": "common.schema.json#/definitions/store"
+    },
+    "id": {
+      "description": "The batch's number, which its answer names.",
+      "$ref": "common.schema.json#/definitions/number"
+    },
+    "readings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/reading"
+      }
+    }
+  },
+  "definitions": {
+    "reading": {
+      "description": "A device's message, as an array, as most of a batch is readings: its number, its topic, when the gateway got it, its payload, and its content type if it had one.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 5,
+      "additionalItems": false,
+      "items": [
+        {
+          "description": "The reading's number in its store.",
+          "$ref": "common.schema.json#/definitions/number"
+        },
+        {
+          "description": "The topic at the device, without `d2c/`: its serial number, and the rest.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9._:-]{1,64}(/[^/+#\\u0000-\\u001f]+)+$"
+        },
+        {
+          "$ref": "common.schema.json#/definitions/time"
+        },
+        {
+          "description": "A CBOR byte string: the payload, byte for byte as the device sent it.",
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})*$"
+        },
+        {
+          "description": "The message's MQTT 5 content type.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "store": "5b1fd20c9a7e4410",
+      "id": 118,
+      "readings": [
+        [
+          90211,
+          "SN-0001/telemetry",
+          1798624800125,
+          "7b2274223a32312e357d"
+        ],
+        [
+          90212,
+          "SN-0042/telemetry",
+          1798624800371,
+          "a1617419086a",
+          "application/cbor"
+        ]
+      ]
+    },
+    {
+      "v": 1,
+      "store": "5b1fd20c9a7e4410",
+      "id": 1,
+      "readings": [
+        [
+          1,
+          "SN-0001/event",
+          null,
+          "7b22646f6f72223a226f70656e227d"
+        ]
+      ]
+    }
+  ]
+}

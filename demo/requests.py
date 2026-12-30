@@ -13,9 +13,10 @@ from psycopg import Connection
 from .broker import BrokerError, Emqx
 from .contract import SERIAL
 from .handlers import FIRST_CONFIG, Handlers, Send, audit, database_away, valid_domain
+from .sites import LIST, RULES
 
-NEEDS_RELEASE = {"release", "block", "unblock"}
-ACCESS = NEEDS_RELEASE | {"hold"}
+NEEDS_RELEASE = {"release", "block", "unblock", "move"}
+ACCESS = {"release", "hold", "block", "unblock"}
 NEWER = "Something else was asked for it since"
 
 
@@ -109,10 +110,13 @@ class Requests:
         if access == "blocked":
             raise Refused("It is shut out. Let it in again first")
         self._access(serial, "released", args["reason"])
+        site = self.handlers.sites.site_of(serial)      # none, unless it is a gateway
         with self.handlers._cloud(serial) as cloud:
-            for domain, (schema, content) in FIRST_CONFIG.items():
+            for domain, (schema, content) in ({"fwd": (1, RULES)} if site else FIRST_CONFIG).items():
                 if domain not in cloud.devices[serial].desired and cloud.devices[serial].status.get(domain) in (None, "ok"):
                     cloud.desire(serial, domain, schema, content)
+            if site:
+                self.handlers.sites.give(cloud, serial, site)
         # `stored` comes after the rules are wider, and once the device
         # reports the configuration it gets here.
         return cloud.sends(serial) + self.handlers.tell_if_stored(serial), ()
@@ -121,8 +125,9 @@ class Requests:
         if access == "blocked":
             raise Refused("It is shut out, which is more than held")
         self._access(serial, "limited", args["reason"])
+        told = self.handlers.tell_hold(serial)
         self.handlers.registration_ends(serial)
-        return [], (self.broker.end_session,)
+        return told, (self.broker.end_session,)
 
     def _block(self, serial, access, args, who):
         self._access(serial, "blocked", args["reason"])
@@ -135,9 +140,25 @@ class Requests:
         self._access(serial, "limited", args["reason"])
         return [], (self.broker.let_in,)
 
+    def _move(self, serial, access, args, who):
+        """To a site, or away from one. Its access stays as it is, and the lists follow (demo/sites.py)."""
+        to = args["site"]
+        if to is not None and not self.db.execute("SELECT 1 FROM platform.site WHERE name = %s", (to,)).fetchone():
+            raise Refused("No such site")
+        if serial == LIST:
+            raise Refused("A device with this name can't be at a site")
+        if not self.db.execute("UPDATE platform.device SET site = %s WHERE serial = %s AND NOT gateway RETURNING 1",
+                               (to, serial)).fetchone():
+            raise Refused("It is a gateway, and stays at its site")
+        if self.handlers.sites.moved(serial):
+            self.handlers.registration_ends(serial)
+        return self.handlers.tell_if_stored(serial), ()
+
     def _configure(self, serial, access, args, who):
         domain, schema, content = args["domain"], args["schema"], args["content"]
         self._domain(serial, domain)
+        if domain == LIST and self.handlers.sites.site_of(serial):
+            raise Refused("The cloud makes this list itself, from the devices of the site")
         with self.handlers._cloud(serial) as cloud:
             rec = cloud.devices[serial]
             view = rec.view.get(domain)
@@ -151,6 +172,8 @@ class Requests:
     def _resolve(self, serial, access, args, who):
         domain, how = args["domain"], args["how"]
         self._domain(serial, domain)
+        if domain == LIST and how != "revert" and self.handlers.sites.site_of(serial):
+            raise Refused("The cloud makes this list itself, so it can only be sent again: revert")
         with self.handlers._cloud(serial) as cloud:
             view = cloud.devices[serial].view.get(domain)
             if view is None:

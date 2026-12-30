@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **The cloud's side of a site behind one gateway** ([docs/site.md](docs/site.md)): devices that reach the cloud through a Linux
+  gateway register, are configured, commanded and updated as any other. The cloud makes the site's list of devices, and a
+  releaser moves a device with `PUT /devices/{serial}/site`. The demo has no such site yet, so there is nothing to see on the
+  page. **An existing installation must be made anew,** as the database has new tables: `./demo.sh reset`, which deletes its
+  keys and its data, `./demo.sh images` and `./demo.sh up`.
 - The devices run the client's release 0.9.0. Since 0.8.0, a device that was
   held while it was away keeps its last messages, and sends them after its
   release. What is new in 0.9.0 is for a site whose devices reach the cloud

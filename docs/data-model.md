@@ -26,6 +26,8 @@ erDiagram
     device ||--o{ registration : "sends"
     device ||--o{ request : "is asked for"
     device ||--o{ command : "gets"
+    site ||--o{ device : "has"
+    device ||--o| site_state : "says, as a gateway"
     device ||--o{ config_domain : "has"
     device ||--o{ config_life : "has had"
     config_domain ||--o{ config_base : "was given"
@@ -41,11 +43,14 @@ erDiagram
         boolean online
         timestamptz away_at "since when it isn't"
         timestamptz check_at "its last check"
+        serial site "NULL: it comes directly"
+        boolean gateway "speaks for its site's devices"
     }
     registration {
         text req "unique for the device"
         jsonb body
         text answer "stored, hold, refused"
+        serial via "the gateway it came by, or NULL"
     }
     request {
         kind kind "release, hold, block, ..."
@@ -74,6 +79,10 @@ who did what; `presence`, connections and takeovers for the alarms, kept for a d
 sent a check before, and since then neither a check nor a registration came for 36 hours. A registration counts, because the client
 puts its next check off after each answer. `device.quiet_at` remembers that a person was told: an alarm that is closed doesn't come
 again for the same silence.
+
+**A device at a site** ([site.md](site.md)) comes by its site's gateway. `registration.via` of its newest registration is the way
+back to it, for everything we send. Its `online` follows the gateway's: nobody tells the cloud whether the device itself is
+connected. `device.unlisted_at` is when a list took its release back at the site, so that an older word of the site doesn't count.
 
 ## 3. A device's access
 
@@ -132,6 +141,8 @@ Not only the code: a mistake in the code can't break these.
 | No serial number can hold `+`, `#` or `/`, which would widen a topic | The type `platform.serial`, and again in `broker.rules()` |
 | A resent registration is stored once | Unique device and `req` |
 | Only an operator with `release` can ask for a release, a block or an unblock, also of many devices | A trigger |
+| Only an operator with `release` can ask to move a device to a site or away from one | The same trigger. Neither the web part nor the worker can make a site |
+| A gateway always has a site, and no device at a site is called `site` | Two checks |
 | Only a release or a letting in again can be ended halfway | A check. A hold counts for all its devices from the beginning |
 | One open alarm for each device and kind, counted | A unique index |
 | The audit can't be changed or deleted by the worker or the web part | They have no permission to |

@@ -186,6 +186,30 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
 
+  /devices/{serial}/site:
+    parameters: [{ $ref: '#/components/parameters/Serial' }]
+    put:
+      tags: [access]
+      operationId: moveDevice
+      summary: Move a device to a site, or away from one
+      description: |
+        Needs `release`. A device of a site may come by the site's gateway,
+        and none else may. Its access stays as it is: one that isn't released
+        still waits for that. It must register again, by its new way. A
+        gateway stays at its site.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [site, reason]
+              additionalProperties: false
+              properties:
+                site: { description: 'null: away from its site', oneOf: [{ $ref: '#/components/schemas/Serial' }, { type: 'null' }] }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses: *asked
+
   /requests/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     get:
@@ -547,7 +571,7 @@ components:
         expires_at: { $ref: '#/components/schemas/Time' }
     Device:
       type: object
-      required: [serial, expected, access, access_reason, access_at, online, seen_at, health, version, model, alarms]
+      required: [serial, expected, access, access_reason, access_at, online, seen_at, health, version, model, site, gateway, via, alarms]
       properties:
         serial: { $ref: '#/components/schemas/Serial' }
         expected: { type: boolean, description: 'false: the factory never told us of it' }
@@ -561,6 +585,9 @@ components:
           description: "As its last health report says. silent: none came for two intervals and more, though it is connected. null: it never sent one"
         version: { type: [string, 'null'], description: 'Of its software, as its newest registration says: untrusted' }
         model: { type: [string, 'null'], description: 'As its newest registration says: untrusted' }
+        site: { type: [string, 'null'], description: 'The site it belongs to. null: none, and it comes to the cloud directly' }
+        gateway: { type: boolean, description: It speaks for the other devices of its site }
+        via: { type: [string, 'null'], description: 'The gateway that its newest registration came by. null: none. Then `online` is only what we know of that gateway: nobody tells the cloud whether the device itself is connected' }
         alarms: { type: integer, description: How many are open }
     DeviceDetail:
       allOf:
@@ -619,7 +646,7 @@ components:
       required: [id, kind, serial, requested_by, requested_at, state, result]
       properties:
         id: { type: integer }
-        kind: { enum: [release, hold, block, unblock, configure, resolve] }
+        kind: { enum: [release, hold, block, unblock, configure, resolve, move] }
         serial: { $ref: '#/components/schemas/Serial' }
         requested_by: { type: string }
         requested_at: { $ref: '#/components/schemas/Time' }
@@ -747,7 +774,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, not_its_device, site_list, no_site_state] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

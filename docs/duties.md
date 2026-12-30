@@ -52,3 +52,17 @@ From the guide's later sections:
 | Take a device's old messages after its release, however late they come | Nothing to do: the client waits for `stored` since its release 0.8.0. An older device sends them too soon: the broker refuses them, and they are lost, usually with the alarm `refused_publish` | `old_message.py` with the real client: `its_old_messages_come_after_the_release` |
 | **An alarm for traffic before registration, and for unusual rates** | **Not done.** Only what the broker refuses is an alarm. A device of release 0.8.0 or later limits its own application, and reports `publish_limit`, which is an alarm. That stops a fault, not an attacker | For the device's own limit only, `faults.py`: `a_flood_stops_in_the_device_and_is_reported` |
 | **Lose no messages while the database is away** | **Not done.** The broker refuses them then: [production.md](production.md), section 3, says what follows | |
+
+For the devices of a site, which come through its gateway ([site.md](site.md)). The duties are in the client's
+[contract for a site](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/site-contract.md):
+
+| The cloud must | Done in | Shown by |
+|---|---|---|
+| Let a gateway speak for its own site's devices only | [sites.py](../demo/sites.py): `speaks_for()`, by the cloud's own database | `test_sites`: `a_gateway_speaks_for_no_device_of_another_site`, `a_device_that_is_no_gateway_speaks_for_nobody` |
+| Release a device: first the list, then `stored` | `word()` in [handlers.py](../demo/handlers.py), and `lets_in()` | `test_sites`: `stored_never_comes_before_the_list`, `a_state_from_before_the_hold_doesnt_count` |
+| Hold or shut out: the cloud at once, then the list | `message()` in handlers.py, whatever the gateway does | `test_sites`: `a_held_device_is_held_whatever_its_site_does`, `one_that_is_shut_out_is_off_the_list` |
+| Release many in one change of the list | `step()`: every half a second, if anything has changed | `test_sites`: `many_releases_make_few_lists` |
+| Alarm when the site uses another list than ours, or says nothing for 40 minutes | `look()` | `test_sites`: `the_list_is_the_clouds_own`, `a_site_that_says_nothing_any_more` |
+| **Notice at a site: which devices are connected, one that tries another's topic, two with one identity** | **Not done.** Only the site's own broker sees it, and the contract has no place for it yet: site.md, section 6 | |
+| **Take the readings in batches, each once** | **Not done.** They come one by one, and a cut link loses them: site.md, section 1 | |
+| **Take a technician's changes to the list** | **Not done.** They are an alarm, and the list can only be sent again | |

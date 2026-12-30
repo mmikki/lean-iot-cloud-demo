@@ -21,11 +21,12 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import config_store
-from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_json
+from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_cbor, read_json
 from .health import Health, configured
 from .maintenance import Orders, piece
 from .quiet import Quiet
 from .rollout import Rollouts
+from .sites import Sites
 from .telemetry import TelemetrySink, readings
 from .watch import Watch
 from .watch import own as is_own
@@ -76,26 +77,40 @@ class Handlers:
         self.health = Health(db, alarm, self._health_interval)
         self.quiet = Quiet(db, alarm)
         self.watch = Watch(db, alarm, audit, self.narrow)
+        self.sites = Sites(db, alarm, audit, self._cloud)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
 
     def message(self, topic: str, payload: bytes) -> list[Send]:
         """The serial number is the topic's: the broker let nobody else
-        publish there. A message we can't take is an alarm, not a crash."""
+        publish there. Behind a gateway's name it is the gateway's word, which
+        counts for its own site. A message we can't take is an alarm, not a
+        crash."""
         parts = topic.split("/")
         if len(parts) < 3 or parts[0] != "d2c" or not SERIAL.fullmatch(parts[1]):
             return []
-        serial, rest = parts[1], "/".join(parts[2:])
+        serial, parts, via = parts[1], parts[2:], None
+        rest = "/".join(parts)
         try:
             with self.db.transaction():
                 access = self._lock(serial)
+                if parts[0] == "fwd":
+                    if access != "released":
+                        return []   # held, it speaks for nobody
+                    if rest == "fwd/site/state":
+                        return [s for d in self.sites.state(serial, payload) for s in self.tell_if_stored(d)]
+                    if not self.sites.speaks_for(serial, parts[1:]):
+                        return []
+                    via, serial, parts = serial, parts[1], parts[2:]
+                    rest = "/".join(parts)
+                    access = self._lock(serial)
                 if access == "blocked":
                     return []       # on its way when it was shut out
                 if rest == "register":
-                    return self._register(serial, access, payload)
-                if parts[2] == "cfg" and len(parts) == 4 and parts[3] in CONFIG_TYPES:
-                    return self._config(serial, parts[3], payload)
+                    return self._register(serial, access, payload, via)
+                if parts[0] == "cfg" and len(parts) == 2 and parts[1] in CONFIG_TYPES:
+                    return self._config(serial, parts[1], payload)
                 if rest == "fw/get":
                     answer = piece(self.db, serial, payload)
                     return [Send(*answer)] if answer else []
@@ -120,7 +135,8 @@ class Handlers:
                 log.exception("a message on %r", topic)
             with self.db.transaction():
                 self._lock(serial)
-                alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e if isinstance(e, Invalid) else type(e).__name__}")
+                alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e if isinstance(e, Invalid) else type(e).__name__}"
+                      + (f", by {via}" if via else ""))
             return []
 
     def _numbers(self, rest: str, payload: bytes) -> dict:
@@ -141,20 +157,24 @@ class Handlers:
             return "limited"
         return row[0]
 
-    def _register(self, serial: str, access: str, payload: bytes) -> list[Send]:
+    def _register(self, serial: str, access: str, payload: bytes, via: str | None) -> list[Send]:
         body = read_json(payload)
         check("register", body)
         if body["serial"] != serial:
             answer, reason = "refused", "the serial number isn't the certificate's"
             # A mistake at the factory does it too, so it isn't shut out for that.
             what = f"it registers as {body['serial']}"
-            alarm(self.db, serial, "serial_mismatch", what + self.watch.saw(serial, access, what, further=False))
+            # Nor behind a gateway: we have only the gateway's word that it was this one.
+            more = f", by {via}" if via else self.watch.saw(serial, access, what, further=False)
+            alarm(self.db, serial, "serial_mismatch", what + more)
         else:
             answer, reason = "hold", "not released"     # until the word below
         row = self.db.execute(
-            "INSERT INTO platform.registration (serial, req, body, answer) VALUES (%s, %s, %s, %s) ON CONFLICT "
-            "(serial, req) DO UPDATE SET received_at = platform.registration.received_at RETURNING id",
-            (serial, body["req"], Jsonb(body), answer)).fetchone()
+            # The same one again gets the same answer, but not by another way: `stored` holds for one connection.
+            "INSERT INTO platform.registration AS r (serial, req, body, answer, via) VALUES (%s, %s, %s, %s, %s) ON CONFLICT "
+            "(serial, req) DO UPDATE SET via = excluded.via, "
+            "answer = CASE WHEN r.via IS DISTINCT FROM excluded.via THEN excluded.answer ELSE r.answer END RETURNING id",
+            (serial, body["req"], Jsonb(body), answer, via)).fetchone()
         self.db.execute("UPDATE platform.device SET registration = %s, online = true WHERE serial = %s", (row[0], serial))
         self.db.execute("DELETE FROM platform.registration WHERE serial = %s AND id <= (SELECT id FROM "
                         "platform.registration WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
@@ -174,9 +194,10 @@ class Handlers:
         `stored` opens the device's gate: only once it is released, and its
         configuration is what we want, or nothing of ours is on its way to
         it. What a technician changed on site doesn't hold it: that is a
-        person's to decide, and shown."""
-        access, ident, answer, known, reconciled, pending = self.db.execute(
-            "SELECT d.access, r.id, r.answer, r.config_known, coalesce(r.body->'config'->>'model', '') = 'recon', "
+        person's to decide, and shown. Behind a gateway, its site must let its
+        readings pass before it sends one."""
+        access, ident, answer, known, via, reconciled, pending = self.db.execute(
+            "SELECT d.access, r.id, r.answer, r.config_known, r.via::text, coalesce(r.body->'config'->>'model', '') = 'recon', "
             "EXISTS (SELECT 1 FROM platform.config_domain c WHERE c.serial = d.serial AND c.status = 'pending') "
             "FROM platform.device d JOIN platform.registration r ON r.id = d.registration WHERE d.serial = %s",
             (serial,)).fetchone()
@@ -190,6 +211,8 @@ class Handlers:
             now, reason = "hold", "its configuration isn't what we want, or isn't known yet"
         elif reconciled and pending:
             now, reason = "hold", "its configuration is on its way"
+        elif via is not None and not self.sites.lets_in(serial, via):
+            now, reason = "hold", "its site hasn't heard of its release yet"
         else:
             now, reason = "stored", None
         if now != answer:
@@ -203,6 +226,12 @@ class Handlers:
         if row is None or self.word(serial)[0] != "stored":
             return []
         return [self.registration_answer(serial, row[0], "stored", None)]
+
+    def tell_hold(self, serial: str) -> list[Send]:
+        """To one behind a gateway, whose connection isn't ours to end. It stops sending, and need not be refused."""
+        row = self.db.execute("SELECT r.req FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
+                              "WHERE d.serial = %s AND r.via IS NOT NULL AND r.answer = 'stored'", (serial,)).fetchone()
+        return [self.registration_answer(serial, row[0], "hold", "not released")] if row else []
 
     def registration_answer(self, serial: str, req: str, answer: str, reason: str | None) -> Send:
         message = {"v": 1, "req": req, "result": answer, "time": self.now().strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -236,16 +265,7 @@ class Handlers:
         return _OneDevice(self.db, serial)
 
     def _config(self, serial: str, kind: str, payload: bytes) -> list[Send]:
-        if len(payload) > 65536:
-            raise Invalid("too large")
-        try:
-            message = dcbor.decode(payload)
-            if dcbor.encode(message) != payload:
-                raise Invalid("not deterministic CBOR")
-        except Invalid:
-            raise
-        except Exception as e:      # the decoder is the proof of concept's: it raises what it meets
-            raise Invalid(f"not CBOR: {type(e).__name__}") from None
+        message = read_cbor(payload)
         check(f"recon/{kind}", cbor_as_json(message))
         if kind == "content" and message["domain"] not in self._domains(serial):
             raise Invalid("the content of a domain it never reported")
@@ -346,6 +366,7 @@ class Handlers:
             "AND NOT r.config_known "
             "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (NO_REPORT_S,))
         self.health.silent()
+        self.sites.look()
 
     # --- Who comes and goes ---------------------------------------------------------------
 
@@ -370,7 +391,9 @@ class Handlers:
                     alarm(self.db, serial, "clone", f"its session was taken over {n} times in {self.TAKEOVERS_IN}: "
                           "two devices with one identity, or a very poor network")
             else:
-                self.db.execute("UPDATE platform.device SET online = false WHERE serial = %s", (serial,))
+                # Unless it has gone over to a gateway since: that session was its old one.
+                self.db.execute("UPDATE platform.device d SET online = false WHERE serial = %s AND NOT EXISTS (SELECT 1 FROM "
+                                "platform.registration r WHERE r.id = d.registration AND r.via IS NOT NULL)", (serial,))
 
     def _count(self, serial: str, event: str, within: str) -> int:
         self.db.execute("INSERT INTO platform.presence (serial, event) VALUES (%s, %s)", (serial, event))

@@ -47,6 +47,7 @@ class Worker:
         self.connected = False
         self.broker_up = False      # connected, and our subscriptions accepted
         self.know_who_is_here = False
+        self.routed = lambda sends: sends       # by which way each goes: run() knows, with the database
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "worker", protocol=mqtt.MQTTv5, manual_ack=True)
@@ -81,7 +82,7 @@ class Worker:
         self.inbox.put(message)     # full: the broker waits, and keeps what we haven't acknowledged
 
     def send(self, sends: list[Send]) -> None:
-        for s in sends:
+        for s in self.routed(sends):
             p = mqtt.Properties(mqtt.PacketTypes.PUBLISH)
             if s.expires_s is not None:
                 p.MessageExpiryInterval = s.expires_s
@@ -108,6 +109,7 @@ class Worker:
         with psycopg.connect(host=os.environ.get("DB_HOST", "db"), dbname="demo", user="demo_worker",
                              password=secret("db-password"), autocommit=True, connect_timeout=3) as db:
             handlers = Handlers(db, PostgresSink(db))
+            self.routed = handlers.sites.routed
             requests = Requests(db, handlers, self.api)
             batches = Batches(db, requests)
             # Whoever was connected when we stopped may have left since.
@@ -124,7 +126,7 @@ class Worker:
 
     def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches) -> None:
         due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent",
-                             "certificates", "suspects"), 0.0)
+                             "certificates", "suspects", "sites"), 0.0)
 
         def every(what: str, seconds: float) -> bool:
             if time.monotonic() < due[what]:
@@ -145,6 +147,8 @@ class Worker:
                 while (sends := requests.next()) is not None:
                     self.send(sends)
                 self.send(batches.step())       # after the requests: those are older, or for one device
+                if every("sites", 0.5):         # before the commands: they go to whom it says is connected
+                    self.send(handlers.sites.step())
                 self.send(handlers.commands())
                 if every("maintenance", 0.5):
                     self.send(handlers.maintenance())
@@ -171,7 +175,8 @@ class Worker:
 
     def see_who_is_here(self, db: psycopg.Connection) -> None:
         here = self.api.connected()
-        db.execute("UPDATE platform.device SET online = (serial = ANY(%s)) WHERE online <> (serial = ANY(%s))",
+        db.execute("UPDATE platform.device d SET online = (serial = ANY(%s)) WHERE online <> (serial = ANY(%s)) AND NOT EXISTS "
+                   "(SELECT 1 FROM platform.registration r WHERE r.id = d.registration AND r.via IS NOT NULL)",
                    (list(here), list(here)))
 
 

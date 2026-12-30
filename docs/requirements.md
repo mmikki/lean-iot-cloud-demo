@@ -1,7 +1,8 @@
 # Requirements
 
 Status: agreed by the owner on 2026-12-24. Steps 1 to 3 are built, and
-of step 4 the firmware in QEMU and software updates.
+of step 4 the firmware in QEMU and software updates. Of step 5, the cloud's
+side is built.
 The numbered requirements are the plan for the first version, which is
 steps 1 to 3.
 
@@ -45,6 +46,7 @@ Each step ends with something that can be shown.
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
 | **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), the health report (built, [the design](health.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
+| **5. A site behind one gateway** | Boards that reach the cloud only through a Linux gateway ([the design](site.md)). The cloud's side is built, the site isn't |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.
@@ -84,6 +86,18 @@ M: must. S: should.
 | ACC-9 | M | 4 | Many devices can be held, released, shut out or let in again together, at a pace. Holding and shutting out count for all of them at once, and only the ends of their connections are spread out. The newest word on a device wins. |
 | ACC-10 | M | 4 | The broker's and the worker's certificates live for 30 days and are renewed by themselves with a new key, without ending a connection. A late renewal raises an alarm. Only what renews them holds the platform CA's key, and it has no network. |
 | ACC-11 | M | 4 | A device that tries to publish or to listen as another is held without a person, and shut out if it goes on. One that registers as another is held. No more than 10 devices in an hour, and not for anything a healthy device can do, also when a part of the cloud is away. Only a person lets it go again, one device at a time. It can be turned off. |
+
+### Sites
+
+The devices of a site reach the cloud through its gateway: [site.md](site.md).
+
+| ID | | Step | Requirement |
+|---|---|---|---|
+| SITE-1 | M | 5 | A gateway speaks only for the devices of its own site, as the cloud's database has them. Anything else is dropped and raises an alarm. |
+| SITE-2 | M | 5 | The cloud holds, releases and shuts out a site's device as any other. A hold counts at once, whatever the site does. |
+| SITE-3 | M | 5 | A site's device is told `stored` only after its site says that it uses a list in which the device is released. |
+| SITE-4 | M | 5 | The cloud makes the list of each site, and only a releaser can move a device to a site or away from one. |
+| SITE-5 | M | 5 | A site that uses another list than ours, or says nothing any more, raises an alarm. |
 
 ### Registration, commands and telemetry
 

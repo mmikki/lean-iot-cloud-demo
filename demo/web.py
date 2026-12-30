@@ -58,6 +58,11 @@ class AccessChange(Body):
     reason: str = Field(min_length=1, max_length=200)
 
 
+class Move(Body):
+    site: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")] | None
+    reason: str = Field(min_length=1, max_length=200)
+
+
 class NewCommand(Body):
     do: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,32}$")
     on: bool | None = None
@@ -219,6 +224,7 @@ def get_request(db, ident: int) -> dict:
 DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, d.online, d.seen_at, d.health, "
           "(SELECT left(r.body->'app'->>'version', 32) FROM platform.registration r WHERE r.id = d.registration) AS version, "
           "(SELECT left(r.body->'platform'->>'model', 64) FROM platform.registration r WHERE r.id = d.registration) AS model, "
+          "d.site, d.gateway, (SELECT r.via FROM platform.registration r WHERE r.id = d.registration) AS via, "
           "(SELECT count(*) FROM platform.alarm a WHERE a.serial = d.serial AND a.closed_at IS NULL) AS alarms "
           "FROM platform.device d ")
 COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
@@ -319,6 +325,12 @@ def app() -> FastAPI:
         may(who, "operate" if body.action == "hold" else "release")
         with database() as db:
             return ask(db, body.action, serial, {"reason": body.reason}, who)
+
+    @api.put(f"{v}/devices/{{serial}}/site", status_code=202)
+    def move(who: Who, serial: Serial, body: Move) -> dict:
+        may(who, "release")
+        with database() as db:
+            return ask(db, "move", serial, {"site": body.site, "reason": body.reason}, who)
 
     @api.get(f"{v}/requests/{{ident}}")
     def request_(who: Who, ident: Ident) -> dict:

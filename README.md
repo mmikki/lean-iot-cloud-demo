@@ -73,6 +73,7 @@ installation of their own.
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
+| [docs/site.md](docs/site.md) | A site whose devices reach the cloud through one gateway. So far, only the cloud's side is built |
 | [docs/software-updates.md](docs/software-updates.md) | How devices get new software, and what stops a bad version |
 | [docs/health.md](docs/health.md) | How a device tells how it is, and what raises an alarm |
 | [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |

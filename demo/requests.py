@@ -166,6 +166,8 @@ class Requests:
                 raise Refused(f"The device has this domain in schema {view['schema']}")
             if rec.status.get(domain) in ("rejected", "conflict", "drifted", "unknown_base"):
                 raise Refused("Someone must decide about this domain first: resolve it")
+            if rec.status.get(domain) == "fetching":    # what we don't know yet is mostly a technician's: the same, in a moment
+                raise Refused("The device has something new there, which is on its way to us. Look again in a moment")
             self._try(lambda: cloud.desire(serial, domain, schema, content))
         return cloud.sends(serial), ()
 

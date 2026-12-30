@@ -347,7 +347,9 @@ paths:
       tags: [configuration]
       operationId: configure
       summary: What the device shall have in this domain, the whole of it
-      description: A setting left out is off, not a default. Refused if it is larger than the device says it takes.
+      description: |
+        A setting left out is off, not a default. Refused if it is larger than the device says it takes, while somebody
+        must decide about this domain first, and for the moment until the cloud knows what the device has there.
       requestBody:
         required: true
         content:

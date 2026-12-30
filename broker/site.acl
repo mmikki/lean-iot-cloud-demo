@@ -1,0 +1,5 @@
+# Asked for whatever the plugin has no rule for, so for everything from a device that isn't on the list. Nothing is allowed.
+# But Mosquitto 2.0 asks this file about messages only, and grants every subscription: such a device hears nothing all the same.
+# That is what we want. A refused subscription would keep the client from registering for ten minutes, also when the cloud lets
+# it in a moment later.
+pattern deny #

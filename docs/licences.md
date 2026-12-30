@@ -16,6 +16,7 @@ section 2, says what to watch for.
 | OpenSC | Debian's | LGPL 2.1 or later |
 | QEMU, which runs the emulated boards | Debian's | GPL 2.0 |
 | GCC for Arm and newlib, which build the firmware | Debian's | GPL 3.0 with the runtime exception; newlib's own, permissive |
+| Mosquitto, the broker of the site | Debian's, 2.0 | EPL 2.0 or EDL 1.0 (BSD-3-Clause) |
 | Debian, the base of the images | | Many; in each image under `/usr/share/doc` |
 | Playwright, for a test only | 1.49.0 | Apache 2.0 |
 

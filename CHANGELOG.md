@@ -11,15 +11,16 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
-- **The cloud's side of a site behind one gateway** ([docs/site.md](docs/site.md)): devices that reach the cloud through a Linux
-  gateway register, are configured, commanded and updated as any other. The cloud makes the site's list of devices, and a
-  releaser moves a device with `PUT /devices/{serial}/site`. The demo has no such site yet, so there is nothing to see on the
-  page. **An existing installation must be made anew,** as the database has new tables: `./demo.sh reset`, which deletes its
-  keys and its data, `./demo.sh images` and `./demo.sh up`.
+- **A site behind one gateway** ([docs/site.md](docs/site.md)): three emulated boards that reach the cloud only through a Linux
+  gateway, `GW-0001`. They register, are configured, commanded and updated as any other device. The cloud makes the site's list
+  of devices, and the site's own broker, Mosquitto, lets in nobody else. The new page **Sites** shows who waits at the door,
+  and a releaser adds a device there or takes it away. In the API: `GET /sites`, `PUT /devices/{serial}/site`, and `site` to
+  choose the devices of `GET /devices`. **An existing installation must be made anew,** as it has neither the new tables nor
+  the gateways' CA: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
+- `DEMO_NET` is now shared by two networks, the cloud's and the site's: each has half of its addresses.
 - The devices run the client's release 0.9.0. Since 0.8.0, a device that was
   held while it was away keeps its last messages, and sends them after its
-  release. What is new in 0.9.0 is for a site whose devices reach the cloud
-  through one Linux device, which the demo doesn't have yet. For an existing
+  release. What is new in 0.9.0 is for a site behind one gateway. For an existing
   installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its
   emulated boards keep their firmware until you roll out a new version, made
   with `./demo.sh release`.

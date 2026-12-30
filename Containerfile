@@ -8,6 +8,6 @@ COPY demo/ demo/
 COPY recon/ recon/
 COPY contract/ contract/
 COPY db/ db/
-COPY device/model_device.py device/
+COPY device/model_device.py device/site_program.py device/
 COPY docs/production.md docs/
 ENV PYTHONPATH=/app:/app/recon PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

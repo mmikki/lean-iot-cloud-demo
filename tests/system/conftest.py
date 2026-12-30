@@ -157,14 +157,14 @@ def authority(ca):
             x509.load_pem_x509_certificate((CA / f"{ca}.pem").read_bytes()))
 
 
-def signed(name, ca="manufacturer"):
+def signed(name, ca="manufacturer", trusts="platform"):
     """A certificate for any name, as whoever has that CA's key could make."""
     issuer = authority(ca)
     key = ec.generate_private_key(ec.SECP256R1())
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "c").write_bytes(certificate(name, key.public_key(), issuer).public_bytes(ser.Encoding.PEM))
         (Path(d) / "k").write_bytes(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
-        return tls_context(str(CA / "platform.pem"), f"{d}/c", f"{d}/k")
+        return tls_context(str(CA / f"{trusts}.pem"), f"{d}/c", f"{d}/k")
 
 
 @pytest.fixture

@@ -46,7 +46,7 @@ Each step ends with something that can be shown.
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
 | **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), the health report (built, [the design](health.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
-| **5. A site behind one gateway** | Boards that reach the cloud only through a Linux gateway ([the design](site.md)). The cloud's side is built, the site isn't |
+| **5. A site behind one gateway** | Boards that reach the cloud only through a Linux gateway ([the design](site.md)). Built, but for the store that keeps the readings while the link is cut |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.
@@ -98,6 +98,9 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | SITE-3 | M | 5 | A site's device is told `stored` only after its site says that it uses a list in which the device is released. |
 | SITE-4 | M | 5 | The cloud makes the list of each site, and only a releaser can move a device to a site or away from one. |
 | SITE-5 | M | 5 | A site that uses another list than ours, or says nothing any more, raises an alarm. |
+| SITE-6 | M | 5 | The site's own broker lets each device use only its own topics, and only what the last list allows, also without the gateway or the cloud. |
+| SITE-7 | M | 5 | The devices of the site have no way to the cloud but its gateway, and talk to no other gateway. |
+| SITE-8 | M | 5 | The page shows who waits at a site's door, and a releaser adds a device to the site or takes it away there. |
 
 ### Registration, commands and telemetry
 

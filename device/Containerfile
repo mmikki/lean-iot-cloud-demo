@@ -1,10 +1,11 @@
 # The demo's devices, from the client's pinned release. FOR DEMONSTRATION ONLY.
-# Three images, each a --target:
+# Four images, each a --target:
 #   linux   the Linux reference application, each device with its key in a
 #           software token (SoftHSM2, standing in for a secure element).
 #           Also runs the demo factory, which makes those tokens
 #   maker   builds and signs the firmware, with this installation's own keys
 #   boards  the reference firmware on emulated boards, in QEMU
+#   site-broker  Mosquitto, for a site behind a gateway
 FROM docker.io/library/debian:trixie-slim AS source
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build git ca-certificates python3 python3-jsonschema python3-jinja2 \
@@ -17,6 +18,9 @@ RUN git clone -q https://github.com/mmikki/lean-c-iot-client.git /src && cd /src
 FROM source AS build
 RUN cd /src && cmake --preset release && cmake --build --preset release --target iotc-ref \
     && strip build/release/iotc-ref
+# And as a site's gateway, with the forwarder in it and larger sizes.
+RUN cd /src && cmake --preset release -B build/gateway -DIOTC_FWD=ON -DIOTC_CONFIG_FILE=/src/config/iotc_fwd_config.h \
+    && cmake --build build/gateway --target iotc-ref && strip build/gateway/iotc-ref
 
 FROM source AS maker
 RUN apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi \
@@ -43,10 +47,21 @@ COPY run_boards.py name_server.py /usr/local/lib/demo/
 ENV PYTHONPATH=/opt/lean/tests/firmware PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 CMD ["python3", "/usr/local/lib/demo/run_boards.py"]
 
+FROM docker.io/library/debian:trixie-slim AS site-broker
+# Under another name: on Ubuntu, the computer's own AppArmor rules for /usr/sbin/mosquitto hold in a container too, and it can't
+# read its settings then.
+RUN apt-get update && apt-get install -y --no-install-recommends mosquitto && rm -rf /var/lib/apt/lists/* \
+    && cp /usr/sbin/mosquitto /usr/local/bin/site-broker \
+    && ln -s "$(find /usr/lib -name mosquitto_dynamic_security.so)" /usr/local/lib/mosquitto_dynamic_security.so
+# The socket is for programs of other users, and the password decides. The rules begin as the factory made them each time.
+# Both files must be the broker's own, and nobody else's to read.
+CMD ["sh", "-c", "install -m 600 /run/secrets/rules.json /etc/site.acl /tmp/ && umask 0 && exec site-broker -c /etc/site.conf"]
+
 FROM docker.io/library/debian:trixie-slim AS linux
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libc-ares2 softhsm2 opensc python3 python3-cryptography && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/release/iotc-ref /usr/local/bin/iotc-ref
+COPY --from=build /src/build/gateway/iotc-ref /usr/local/bin/iotc-ref-gateway
 COPY --from=build /src/LICENSE /usr/local/share/doc/lean-c-iot-client/LICENSE
 COPY --from=build /src/poc/config-reconciliation /usr/local/share/lean-c-iot-client/poc
 COPY --from=build /src/api/schemas /usr/local/share/lean-c-iot-client/schemas

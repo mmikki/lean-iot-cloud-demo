@@ -46,6 +46,10 @@ def main() -> None:
                        (name, hash_password(o["password"]), *(o[right] for right in DOES)))
         for serial in made["devices"]:
             db.execute("INSERT INTO platform.device (serial, expected) VALUES (%s, true)", (serial,))
+        site = made["site"]
+        db.execute("INSERT INTO platform.site VALUES (%s)", (site["name"],))
+        db.execute("UPDATE platform.device SET site = %s, gateway = serial = %s WHERE serial = ANY(%s)",
+                   (site["name"], site["gateway"], [site["gateway"], *site["devices"]]))
         db.execute("INSERT INTO platform.audit (actor, action, detail) VALUES ('setup', 'installed', '{}')")
     print(f"setup: the database is ready, with {len(made['devices'])} devices")
 

@@ -1,8 +1,8 @@
 # A site behind one gateway: the design
 
-**Status:** agreed on 2026-12-30. **The cloud's side is built** (part A of section 10), and tested with a gateway in Python. The site itself, with its three programs and its boards, isn't there yet. Section 8 says what was tried before.
+**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. Readings pass one by one: their store is the next step (section 11).
 
-**For** whoever reads or builds this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
+**For** whoever reads or changes this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
 [site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/site-gateway.md), the architecture, and
 [site-contract.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/site-contract.md), what the gateway and the cloud send each other. They are called *the architecture* and *the contract* here.
 
@@ -10,7 +10,7 @@
 
 A small site: one Linux gateway, and emulated boards that reach the cloud only through it. The boards run the same signed firmware as the others.
 
-**In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. Until then a cut link loses readings, and the page says so.
+**In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. Until then, readings from while the link is cut come late, with the time of their arrival. Only the first thousand messages wait, in the local broker's memory. What comes after them is lost, and so is everything if that broker restarts. The page says so.
 
 | Who | What it is |
 |---|---|
@@ -19,7 +19,7 @@ A small site: one Linux gateway, and emulated boards that reach the cloud only t
 | `FW-0101`, `FW-0102` | Boards that belong to the site |
 | `FW-0103` | A genuine board that somebody plugged in at the site. The cloud hasn't approved it |
 
-A walk through it: release `GW-0001`, then `FW-0101`. Its readings appear, marked *by GW-0001*. `FW-0103` waits at the door. Add it to the site, and it registers.
+A walk through it, on the page **Sites**: release `GW-0001`, then `FW-0101`. Its readings appear, and its way to the cloud is *By GW-0001*. `FW-0103` waits at the door. Add it to the site, and it registers within five minutes, held like any new device.
 
 ## 2. The parts
 
@@ -44,9 +44,11 @@ Three new programs, each in a container of its own with its own user and secrets
 |---|---|---|
 | **Local broker** | Meets each board with mutual TLS, and lets it use its own topics only | Reach the cloud |
 | **Gateway** | Carries topics between the local broker and the cloud. Writes the site's list to a file (`--site-dir`) | Be reached from the site's network, or change the local broker's rules |
-| **Site program** | Makes the local broker's rules from the list. Reports the site's state | Read or send a board's messages |
+| **Site program** | Makes the local broker's rules from the list. Reports the site's state. In one file: [site_program.py](../device/site_program.py) | Reach any network |
 
-**The boards have no way to the cloud but this one.** The gateway's part and the local broker share no network, only a socket in a volume. So nothing is routed, and a test can show it.
+**The site program must be protected like the gateway itself.** It has no right to a board's messages, but it makes the rules, so whoever takes it over could give itself one.
+
+**The boards have no way to the cloud but this one.** The gateway's part and the local broker share no network, only a socket in a volume. So nothing is routed, and a test shows it.
 
 ## 3. Identities
 
@@ -57,22 +59,27 @@ Three new programs, each in a container of its own with its own user and secrets
 | **Each board expects that name** | A setting of the board (`TAG_SERVER_NAME`, new in the client's release 0.9.0). Another genuine gateway is refused |
 | **EMQX trusts the gateways' CA too,** on the devices' listener | A gateway is a device like any other there: limited until a releaser releases it |
 
+**The two CAs must not sign each other's names.** EMQX trusts both on one listener, and doesn't tell the cloud which of them it was. A gateway's name from the manufacturer's CA would be taken for the gateway.
+
+**The names of the gateway's own two programs at the local broker can't be guessed.** A board is named there by its certificate, and gets what that name has. So these two names have a random part, and begin with a character that no serial number begins with.
+
 **A shortcut that must be said:** the gateway's key is in a software token for `iotc-ref`, and in a file for Mosquitto. On a real gateway it is in the TPM only.
 
 ## 4. At the site
 
-**The rules come from the list and nothing else.** The local broker starts without any, so it lets nobody do anything. The site program reads `site.cbor`, and gives each board on it a role of its own:
+**The rules come from the list and nothing else.** The local broker starts without any ([site.conf](../broker/site.conf)), so it lets nobody do anything. The site program reads `site.cbor`, and gives each board on it a role of its own:
 
 | The list says | The local broker | Its connection |
 |---|---|---|
-| `{}` | Registration, configuration, health and firmware only | Ended once, so that it registers again: a board that is new here, and one that had more before and must now hear `hold` |
+| `{}` | Registration, configuration, health and firmware only | Goes on for a board that is new here, as it asks again by itself. Ended once for one that had more before, so that it registers again and hears `hold` |
 | `released` | All its own topics | Goes on |
 | Not there | Nothing: it can say nothing and hear nothing | Ended when it is taken off the list |
 
 - **Mosquitto's own plugin does it,** *dynamic security*, by messages from the site program. No restart, and only the board concerned loses its connection.
 - **A board that isn't on the list can still connect,** as Mosquitto accepts the certificate before the plugin is asked. It is mute and deaf then. The contract says "refused", and should say this instead (section 7).
-- **The last list outlives everything:** the gateway's storage, the site program and the broker. After any restart the site program gives the broker the rules again.
-- **Who is at the door** comes from the broker's own messages about connections.
+- **Its subscriptions are granted all the same,** and nothing is delivered. A refused one keeps the client from registering for ten minutes, by its own rules. So a board that was plugged in too early would wait that long after its approval. Now it sends its registration again and again, at most five minutes apart, and the first one after the approval counts.
+- **The last list outlives everything:** the gateway's storage, the site program and the broker. After any restart the site program gives the broker the rules again. A list that can't be read changes nothing.
+- **Who is at the door** comes from the broker's own messages about connections. The site program keeps it in a file, as the broker says it only once.
 
 ## 5. In the cloud: the site service
 
@@ -121,7 +128,7 @@ All are on the gateway:
 | `registration` | The gateway that it came by. Empty: directly |
 | `site_state` | New: the last state of each gateway, and when |
 
-One new operation moves a device to a site or away from it. It needs the releaser's right, and doesn't change the device's access. The API says of each device its site and the way it came. The page **Sites** comes with part B. **An installation from before must be made anew,** as it has neither the tables nor the gateways' CA.
+One new operation moves a device to a site or away from it. It needs the releaser's right, and doesn't change the device's access. The API says of each device its site and the way it came. `GET /sites` has what each gateway said last, for the page **Sites**. **An installation from before must be made anew,** as it has neither the tables nor the gateways' CA.
 
 ## 6. What the cloud can't see
 
@@ -129,7 +136,7 @@ One new operation moves a device to a site or away from it. It needs the release
 - **What the local broker refuses.** A board that tries another's topic is stopped at the site. The cloud isn't told, so its automatic hold doesn't work for boards at a site.
 - **Two boards with one identity.** Directly, the cloud's broker sees that one pushes the other out, which is the alarm `clone`. At a site, only the local broker sees it.
 
-[duties.md](duties.md) says it too, and the page will.
+[duties.md](duties.md) says it too, and the page shows how a device came and when it was last heard, not that it is connected.
 
 ## 7. What this asks of the contract
 
@@ -140,10 +147,12 @@ It is a draft, and the reference is there to find such things. **Proposed: colle
 | The architecture (9.4) says that the site reports devices that are on the list and never came. The contract has no field for them | `away`: at most 32 serial numbers, with since when, as `refused` has |
 | Refused messages of a listed device aren't reported | A count, and the last few serial numbers |
 | "Refused, and its connection ended" isn't what Mosquitto 2.0 can do for a device that isn't on the list | "It can say nothing and hear nothing. Its connection is ended when it is taken off" |
+| Nothing says how soon an approved device registers. If its subscription was refused, the client waits ten minutes | "Grant its subscriptions, and deliver nothing", and why |
+| A state that is sent when nobody listens is lost, as just after a restart of the local broker | "Send it again until the gateway has taken it". Mosquitto says so: reason code 16, no matching subscribers |
 
 ## 8. What was tried
 
-On 2026-12-30, Mosquitto 2.0.21 with its dynamic security plugin, and Python programs with certificates in place of the boards:
+Before it was built, and the two about subscriptions and the cut link while building it. On 2026-12-30, Mosquitto 2.0.21 with its dynamic security plugin, and Python programs with certificates in place of the boards:
 
 | Tried | Result |
 |---|---|
@@ -152,6 +161,9 @@ On 2026-12-30, Mosquitto 2.0.21 with its dynamic security plugin, and Python pro
 | Released, by more rights for its role | They count at once, and its connection goes on |
 | Its role is taken away, or it is taken off the list | Its connection ends at once. The others' go on |
 | One role for all, with the device's name filled in by the broker | Doesn't work in this version. So each device needs a role of its own |
+| A subscription of a device that isn't listed, refused | The client doesn't register for ten minutes, also after it is put on the list, and on a new connection too |
+| The same, granted by a second, empty set of rules beside the plugin's | It hears nothing. Once it is on the list, its next registration passes |
+| With it all built: the gateway's link cut for 75 seconds, while a board sends a reading each second | None of 106 was lost. The 74 from the cut came within a second after it, with that time |
 | A socket in a volume, between two containers without a common network, each with its own user | Works, if whoever makes the socket lets others write to it. So the passwords at the local broker count, as they should |
 | The broker as Debian installs it, in a container on Ubuntu | It can't read its settings: the computer's own AppArmor rules for Mosquitto hold in the container too. A copy under another name works, as in the client's tests |
 
@@ -163,13 +175,14 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 
 | # | What | How |
 |---|---|---|
-| 1 | A board registers, is configured, commanded and updated through the site | As the other boards' tests, and the way must be `GW-0001` each time |
-| 4 | A held board is held at the site too. One that isn't on the list is refused | The local broker's own answers, with a board's certificate. And with a worker that has stopped, so that only the site can be the one that refuses |
-| 5 | A gateway that speaks for another site's device is refused, with an alarm | **Done,** in [test_sites.py](../tests/system/test_sites.py): a gateway of a second site, made by the test. The device's data doesn't change |
-| 6 | The boards refuse a genuine gateway that isn't theirs | Another gateway's certificate at the site's address: no board says a word of MQTT. With the right one they do |
-| + | The boards can't reach the cloud directly | From their container: no way to EMQX |
-| + | The site goes on with its last list | The gateway's storage deleted, and the local broker restarted |
-| + | `stored` never comes before the list | The site program stopped, a board released: it must stay held |
+| 1 | A board registers, is configured, commanded and updated through the site | [test_site.py](../tests/system/test_site.py): `a_board_does_everything_through_its_site`. The way is `GW-0001` each time |
+| 4 | A held board is held at the site too. One that isn't on the list is refused | `test_site.py`: `the_site_itself_holds_a_device`, `one_that_isnt_on_the_list_is_mute_and_the_cloud_is_told`: the local broker's own answers, to a certificate of the manufacturer's |
+| 5 | A gateway that speaks for another site's device is refused, with an alarm | [test_sites.py](../tests/system/test_sites.py): a gateway of a second site, made by the test. The device's data doesn't change |
+| 6 | The boards refuse a genuine gateway that isn't theirs | [other_gateway.py](../tests/system/other_gateway.py), at the site's address: with another gateway's name, or a certificate of the manufacturer's CA, no board says a word of MQTT. With the right one they do |
+| + | The boards can't reach the cloud directly | `no_way_out` in [test.sh](../test.sh), from their container: no way to any part of the cloud |
+| + | The site goes on with its last list | [site_alone.py](../tests/system/site_alone.py): the gateway is stopped and its storage deleted, and the local broker restarted. The site still holds one device, and lets another speak |
+| + | `stored` never comes before the list | `site_alone.py`: the site program is stopped, and a board released. It stays held until the program is back |
+| + | A device reaches nothing but its own topics at the site | `test_site.py`: `a_device_reaches_nothing_but_its_own` |
 
 Numbers 2 and 3 of the architecture's section 13 are the store's.
 
@@ -179,7 +192,7 @@ Numbers 2 and 3 of the architecture's section 13 are the store's.
 
 | | What | Why apart |
 |---|---|---|
-| **A,** built | The cloud's side: the data, the site service, the operation, test 5, with a gateway in Python | It can be read and tested without a new container, and everything about access is in it |
+| **A** | The cloud's side: the data, the site service, the operation, test 5, with a gateway in Python | It can be read and tested without a new container, and everything about access is in it |
 | **B** | The site: the three programs, the boards, the page, the other tests | It changes nothing in who may do what |
 
 ## 11. Not in it

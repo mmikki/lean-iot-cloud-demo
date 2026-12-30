@@ -31,8 +31,9 @@ finish() {
 start experiments experiments/run.sh; finish      # with a broker and a database of its own
 # The tests' groups all run in this one container, on the demo's network
 # before the demo's parts are. The network is as compose.yaml makes it.
-podman network create --internal --disable-dns --subnet $DEMO_NET.0/24 --ip-range $DEMO_NET.128/25 ${p}_inside >/dev/null
-podman run -d --init --name ${p}_tests --network ${p}_inside \
+podman network create --internal --disable-dns --subnet $DEMO_NET.0/25 --ip-range $DEMO_NET.64/26 ${p}_inside >/dev/null
+podman network create --internal --disable-dns --subnet $DEMO_NET.128/25 --ip-range $DEMO_NET.192/26 ${p}_site >/dev/null
+podman run -d --init --name ${p}_tests --network ${p}_inside --network ${p}_site --add-host broker.site.internal:$DEMO_NET.139 \
     --add-host db:$DEMO_NET.10 --add-host emqx:$DEMO_NET.11 --add-host web:$DEMO_NET.12 -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
     -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
@@ -59,7 +60,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch sites untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch sites site untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -108,12 +109,50 @@ start late_renewal late_renewal
 closed_off() {
     podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null
     [ "$(tr '\n' ' ' < $out/ca.log)" = "platform.key platform.pem " ] || { cat $out/ca.log; return 1; }
-    for part in emqx worker web model devices boards db; do
+    for part in emqx worker web model devices boards db gateway site-broker site-program site-boards; do
         ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-)?ca " || return 1
     done
     echo "only the renewer has the platform CA's key"
 }
-start closed_off closed_off; finish
+start closed_off closed_off
+# The site when a part of it is gone. Its broker has only what its program gives it again, from the last list.
+site_alone() {
+    py tests/system/site_alone.py -m before || return 1
+    podman stop -t 5 ${p}_gateway_1 && podman run --rm --network none -v ${p}_gateway:/devices localhost/lean-iot-cloud-demo-device:dev \
+        sh -c 'rm -rf /devices/GW-0001/state/*' && podman restart -t 5 ${p}_site-broker_1 || return 1
+    py tests/system/site_alone.py -m alone || return 1
+    podman start ${p}_gateway_1 && py tests/system/site_alone.py -m back || return 1
+    podman stop -t 5 ${p}_site-program_1 && py tests/system/site_alone.py -m no_program || return 1
+    podman start ${p}_site-program_1 && py tests/system/site_alone.py -m program || return 1
+    # Another gateway in the place of its broker.
+    podman stop -t 5 ${p}_site-broker_1 || return 1
+    code=0; podman run --rm --network ${p}_site --ip $DEMO_NET.139 --mac-address 02:00:00:00:00:39 -v "$PWD:/work:ro,z" -v ${p}_ca:/run/ca:ro \
+        -v ${p}_setup-secrets:/run/setup:ro -w /work -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev \
+        python -m pytest -q -p no:cacheprovider tests/system/other_gateway.py || code=$?
+    podman start ${p}_site-broker_1 && return $code
+}
+start site_alone site_alone
+# Whoever is broken into at the site reaches the cloud by its gateway only: there is no way to any of its addresses, nor out.
+no_way_out() {
+    cat > $out/reach.py <<'P'
+import socket, sys
+for to in sys.argv[1:]:
+    host, port = to.split(":")
+    try:
+        socket.create_connection((host, int(port)), 3)
+        print(to, "open")
+    except OSError as e:
+        print(to, e.strerror or e)
+P
+    podman exec -i ${p}_site-boards_1 python3 - $DEMO_NET.139:8883 $DEMO_NET.10:5432 $DEMO_NET.11:8883 $DEMO_NET.11:8884 $DEMO_NET.12:8080 1.1.1.1:443 \
+        < $out/reach.py > $out/reach.log || return 1
+    [ "$(grep -c open $out/reach.log)" = 1 ] && grep -q "139:8883 open" $out/reach.log && [ "$(grep -c unreachable $out/reach.log)" = 5 ] || { cat $out/reach.log; return 1; }
+    [ "$(podman inspect ${p}_site-broker_1 --format '{{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')" = "${p}_site " ] || return 1
+    [ "$(podman inspect ${p}_gateway_1 --format '{{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')" = "${p}_inside " ] || return 1
+    [ "$(podman exec ${p}_site-program_1 ls /sys/class/net)" = lo ] || return 1
+    echo "from the site: its own broker, and nothing else"
+}
+start no_way_out no_way_out; finish
 podman stop -t 1 ${p}_devices_1 >/dev/null
 start gone py tests/system/quiet.py -m away; finish
 podman start ${p}_devices_1 >/dev/null
@@ -134,7 +173,7 @@ start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; start healthy py tests/system/healthy.py; finish
 
 podman ps -a > $out/containers.log 2>&1 || true
-for part in web db worker emqx boards model; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
+for part in web db worker emqx boards model devices gateway site-broker site-program site-boards; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 
 # An installation from before the renewer: the broker's and the worker's keys, good for a year, among their other secrets.

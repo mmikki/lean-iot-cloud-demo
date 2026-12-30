@@ -10,4 +10,5 @@ def test_no_healthy_device_was_held(cloud):
     assert not cloud.one("SELECT count(*) FROM platform.audit WHERE serial = 'worker' AND action = 'shut_out_by_itself'")
     # And they could have been: the broker refused them everything while the database was away.
     assert cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'refused_publish' AND serial LIKE 'DEMO-%%'")
-    assert not cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'refused_subscribe' AND serial ~ '^(DEMO|FW|MODEL)-'")
+    assert not cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'refused_subscribe' "
+                         "AND serial ~ '^(DEMO|FW|MODEL|GW)-'")

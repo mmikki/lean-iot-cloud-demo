@@ -238,6 +238,19 @@ ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, r.created
 BATCH = ("SELECT b.id, b.action, b.reason, b.per_second, b.created_by, b.created_at, b.state, b.ended_by, b.finished_at, "
          "(SELECT json_agg(json_build_object('serial', p.serial, 'state', p.state, 'result', p.result) ORDER BY p.position) "
          "FROM platform.batch_device p WHERE p.batch = b.id) AS devices FROM platform.batch b ")
+# Each site with its gateway, and what that said last. What is at its door is a device of ours, or nobody we know.
+SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, "
+         "(t.body->>'list' IS NOT NULL AND t.body->>'list' = encode(c.desired_hash, 'hex')) AS uses_our_list, "
+         "(t.body->'devices'->>'connected')::bigint AS connected, coalesce((SELECT json_agg(json_build_object("
+         "'serial', r.o->>'serial', 'known', d.serial IS NOT NULL, 'site', d.site, "
+         "'first_at', t.received_at - (r.o->>'since_s')::float8 * interval '1 second', "
+         "'last_at', t.received_at - (r.o->>'last_s')::float8 * interval '1 second') ORDER BY r.n) "
+         "FROM jsonb_array_elements(t.body->'devices'->'refused') WITH ORDINALITY r(o, n) "
+         "LEFT JOIN platform.device d ON d.serial::text = r.o->>'serial'), '[]') AS refused, "
+         "coalesce((t.body->'devices'->>'refused_more')::bigint, 0) AS refused_more "
+         "FROM platform.site s LEFT JOIN platform.device g ON g.site = s.name AND g.gateway "
+         "LEFT JOIN platform.site_state t ON t.gateway = g.serial "
+         "LEFT JOIN platform.config_domain c ON c.serial = g.serial AND c.domain = 'site' ")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -304,10 +317,17 @@ def app() -> FastAPI:
 
     @api.get(f"{v}/devices")
     def list_devices(who: Who, access: Literal["limited", "released", "blocked"] | None = None,
+                     site: Annotated[str | None, Query(max_length=64)] = None,
                      after: Annotated[str, Query(max_length=64)] = "", limit: Limit = 50) -> list[dict]:
         with database() as db:
             return db.execute(DEVICE + "WHERE d.serial > %s AND (%s::text IS NULL OR d.access::text = %s) "
-                              "ORDER BY d.serial LIMIT %s", (after, access, access, limit)).fetchall()
+                              "AND (%s::text IS NULL OR d.site::text = %s) ORDER BY d.serial LIMIT %s",
+                              (after, access, access, site, site, limit)).fetchall()
+
+    @api.get(f"{v}/sites")
+    def list_sites(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute(SITES + "ORDER BY s.name, g.serial LIMIT %s", (limit,)).fetchall()
 
     @api.get(f"{v}/devices/{{serial}}")
     def get_device(who: Who, serial: Serial) -> dict:

@@ -118,5 +118,7 @@ class Rollouts:
             why = f"can't be ordered: {who} may no longer do this"
         except psycopg.errors.CheckViolation:
             why = "would have no way back, and nobody has said that this is meant"
+        except psycopg.errors.RaiseException as e:
+            why = f"can't be ordered now. {e.diag.message_primary}"
         self._stop(rollout, version, serial, why)
         return False

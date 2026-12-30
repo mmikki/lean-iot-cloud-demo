@@ -35,6 +35,7 @@ from .watch import own as is_own
 # is off until the cloud turns it on.
 FIRST_CONFIG = {"telemetry": (1, {"enabled": True, "interval_s": 5})}
 COMMAND_RETRY_S = int(os.environ.get("COMMAND_RETRY_S", "10"))
+REFUSED_PAUSE_S = 60    # after `too_often`: the reference device has its whole share again by then
 NO_REPORT_S = int(os.environ.get("NO_REPORT_S", "120"))
 KEEP_REGISTRATIONS = 20
 COMMAND_ID = re.compile(r"[A-Za-z0-9._:-]{1,32}", re.ASCII)
@@ -248,6 +249,17 @@ class Handlers:
             raise Invalid("a reply without a command's ID") from None
         self.db.execute("UPDATE platform.command SET state = 'answered', answer = %s, answered_at = now() "
                         "WHERE id = %s AND serial = %s AND state IN ('sent', 'expired')", (Jsonb(body), ident, serial))
+        if body.get("error") == "too_often":
+            self._refuses(serial, ident)
+
+    def _refuses(self, serial: str, ident: uuid.UUID) -> None:
+        """The device obeys only so many. We send fewer (db/schema.sql), so something is wrong. It says so once in a flood,
+        and then nothing: so its others wait too, but never the one that makes it safe."""
+        ours = self.db.execute("SELECT 1 FROM platform.command WHERE id = %s AND serial = %s", (ident, serial)).fetchone()
+        alarm(self.db, serial, "commands_refused", "it refuses commands, as it gets too many: a fault, or somebody's plan"
+              + ("" if ours else f". We never sent it the one it names, {ident.hex}: who did?"))
+        self.db.execute("UPDATE platform.command SET next_try_at = now() + make_interval(secs => %s) WHERE serial = %s "
+                        "AND state IN ('waiting', 'sent') AND platform.kind_of(body) <> 'off'", (REFUSED_PAUSE_S, serial))
 
     def _check(self, serial: str, payload: bytes) -> list[Send]:
         """The device asks whether anybody still hears it, and restarts
@@ -310,7 +322,8 @@ class Handlers:
 
     def commands(self) -> list[Send]:
         """Those whose time has come, for devices that are released, connected
-        and registered. Sent again, with the same ID, until answered."""
+        and registered. Sent again, with the same ID, until answered: also with
+        `too_often`, which nobody but a person may send again."""
         with self.db.transaction():
             self.db.execute("UPDATE platform.command SET state = 'expired' "
                             "WHERE state IN ('waiting', 'sent') AND expires_at <= now()")

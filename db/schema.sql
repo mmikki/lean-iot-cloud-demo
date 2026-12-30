@@ -160,6 +160,8 @@ CREATE TABLE platform.command (
     CHECK ((state = 'answered') = (answer IS NOT NULL))
 );
 CREATE INDEX command_open ON platform.command (next_try_at) WHERE state IN ('waiting', 'sent');
+CREATE INDEX command_by_operator ON platform.command (created_by, created_at);      -- for the limits, below
+CREATE INDEX command_of_device ON platform.command (serial, created_at);
 
 -- Who may ask for what is checked here too, not only in the web part's code.
 CREATE FUNCTION platform.check_authority() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -384,6 +386,94 @@ BEGIN
 END $$;
 CREATE TRIGGER no_way_back BEFORE INSERT ON platform.maintenance_order
     FOR EACH ROW EXECUTE FUNCTION platform.check_no_way_back();
+
+-- --- How much may be sent down -----------------------------------------------------------
+-- A device limits what it obeys. This keeps us below the reference device's limits, and says how much one operator, or
+-- whoever has their password or the web part, can send to all of them. Holding and shutting out have no limit. Only the
+-- tables' owner may change a number, which counts at once. A kind that isn't here isn't sent.
+
+CREATE TABLE platform.sending_limit (
+    what        text PRIMARY KEY CHECK (what IN ('command', 'off', 'restart', 'update', 'rollout')),
+    to_device   integer CHECK (to_device > 0),      -- at most so many to one device, by all operators together,
+    device_in   interval CHECK (device_in > '0'),   -- that are open, or were within this
+    by_operator integer CHECK (by_operator > 0),    -- at most so many by one operator, to all devices,
+    operator_in interval CHECK (operator_in > '0'), -- within this
+    CHECK ((to_device IS NULL) = (device_in IS NULL)),
+    CHECK ((by_operator IS NULL) = (operator_in IS NULL))
+);
+INSERT INTO platform.sending_limit VALUES
+    ('command', 10, '1 minute', 60, '1 minute'),
+    ('off',     10, '1 minute', 60, '1 minute'),    -- apart, so that nothing else can use it up
+    ('restart', 3, '3 hours', 20, '1 hour'),
+    ('update',  3, '18 hours', NULL, NULL),         -- one device's part of a rollout
+    ('rollout', NULL, NULL, 3, '1 hour');
+
+-- The command that takes a device to its safe state, exactly. Another product has another.
+CREATE FUNCTION platform.kind_of(body jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN $1 = '{"do": "led", "on": false}' THEN 'off' ELSE 'command' END
+$$;
+
+-- `last_at`: when the device may have got it for the last time. NULL: never.
+CREATE VIEW platform.sent_down AS
+    SELECT platform.kind_of(body) AS what, serial, created_by, created_at,
+           CASE WHEN state IN ('waiting', 'sent') THEN 'infinity' WHEN attempts > 0 THEN coalesce(answered_at, expires_at) END AS last_at
+    FROM platform.command
+    UNION ALL
+    SELECT kind, serial, created_by, created_at,
+           CASE WHEN finished_at IS NULL THEN 'infinity' WHEN sent_at IS NOT NULL THEN finished_at END
+    FROM platform.maintenance_order
+    UNION ALL
+    SELECT 'rollout', NULL, created_by, created_at, NULL FROM platform.rollout;
+
+-- Why one more would be too much for the device, or NULL.
+CREATE FUNCTION platform.too_many_for(serial platform.serial, what text) RETURNS text
+LANGUAGE sql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres_verbose' AS $$
+    SELECT format('Too many: %s gets at most %s of "%s" in %s. Wait', $1, l.to_device, l.what, ltrim(l.device_in::text, '@ '))
+    FROM platform.sending_limit l WHERE l.what = $2 AND l.to_device <= (SELECT count(*) FROM platform.sent_down s
+        WHERE s.serial = $1 AND s.what = $2 AND s.last_at > clock_timestamp() - l.device_in)
+$$;
+CREATE FUNCTION platform.check_sending() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres_verbose' AS $$
+DECLARE
+    asked text;
+    most  platform.sending_limit;
+    why   text;
+BEGIN
+    IF TG_TABLE_NAME = 'command' THEN
+        asked := platform.kind_of(NEW.body);
+    ELSIF TG_TABLE_NAME = 'rollout' THEN
+        asked := 'rollout';
+    ELSE
+        asked := NEW.kind;
+    END IF;
+    IF asked <> 'update' THEN       -- those are the worker's alone, and one_open_order keeps two from one device
+        -- One after the other, each seeing those before it. Otherwise many at the same moment would each be the first.
+        IF current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'only in a transaction that sees what others have sent' USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        PERFORM pg_advisory_xact_lock(2);       -- 1 is demo/publish.py's
+    END IF;
+    NEW.created_at := clock_timestamp();        -- not the transaction's beginning, which may be long ago
+    SELECT * INTO STRICT most FROM platform.sending_limit l WHERE l.what = asked;
+    IF most.by_operator <= (SELECT count(*) FROM platform.sent_down s WHERE s.created_by = NEW.created_by
+                            AND s.what = asked AND s.created_at > clock_timestamp() - most.operator_in) THEN
+        why := format('Too many: %s may send at most %s of "%s" in %s. Wait',
+                      NEW.created_by, most.by_operator, asked, ltrim(most.operator_in::text, '@ '));
+    ELSIF asked <> 'rollout' THEN
+        why := platform.too_many_for(NEW.serial, asked);
+    END IF;
+    IF why IS NOT NULL THEN
+        RAISE EXCEPTION '%', why;       -- raise_exception, which nothing else here raises
+    END IF;
+    RETURN NEW;
+END $$;
+-- After `authority`, by its name: who may not do it at all is told so.
+CREATE TRIGGER sending BEFORE INSERT ON platform.command
+    FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
+CREATE TRIGGER sending BEFORE INSERT ON platform.rollout
+    FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
+CREATE TRIGGER sending BEFORE INSERT ON platform.maintenance_order
+    FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
 
 -- --- What people must see -----------------------------------------------------------
 

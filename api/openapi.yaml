@@ -258,7 +258,9 @@ paths:
       description: |
         It goes once the device is released and registered, and again with the
         same ID until the device answers or it expires. A held device gets
-        none: the command waits, and may expire.
+        none: the command waits, and may expire. A device gets at most 10 in a
+        minute, those that wait included, and an operator sends at most 60.
+        `led` with `on: false` is counted apart.
       requestBody:
         required: true
         content:
@@ -279,6 +281,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /devices/{serial}/orders:
     parameters: [{ $ref: '#/components/parameters/Serial' }]
@@ -299,7 +302,8 @@ paths:
       description: |
         Needs `maintain`. It reaches a held device too, and one that isn't
         connected once it is back, until the order expires. A device has one
-        order at a time.
+        order at a time, and at most 3 restarts in 3 hours. An operator orders
+        at most 20 in an hour.
       requestBody:
         required: true
         content:
@@ -319,6 +323,7 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /devices/{serial}/config:
     parameters: [{ $ref: '#/components/parameters/Serial' }]
@@ -430,7 +435,8 @@ paths:
       description: |
         Needs `maintain`. The rest follow once each of the first says that it
         has installed the version. Anything else, silence too, stops the
-        rollout until somebody continues or ends it.
+        rollout until somebody continues or ends it. An operator starts at most
+        3 in an hour, and a device gets at most 3 updates in 18 hours.
       requestBody:
         required: true
         content:
@@ -457,6 +463,7 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /rollouts/{id}/continue:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
@@ -559,6 +566,11 @@ components:
   responses:
     Unavailable:
       description: The database doesn't answer. Something asked for may or may not have been written; look before asking again
+      content: { application/json: { schema: { type: object, required: [error], properties: { error: { type: string } } } } }
+    TooMany:
+      description: |
+        More than the cloud's limits allow: to this device, by all operators together, or by you, to all devices
+        (docs/data-model.md, section 5). Nothing is sent, also of a rollout. `error` says which limit. Wait
       content: { application/json: { schema: { type: object, required: [error], properties: { error: { type: string } } } } }
     Error:
       description: Why not
@@ -811,7 +823,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, not_its_device, site_list, no_site_state] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, not_its_device, site_list, no_site_state] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

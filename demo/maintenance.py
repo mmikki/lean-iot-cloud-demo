@@ -106,8 +106,8 @@ class Orders:
                     "created_by, expires_at, again_for) "
                     "SELECT kind, serial, version, no_way_back, rollout, created_by, now() + (expires_at - created_at), id "
                     "FROM platform.maintenance_order WHERE id = %s ON CONFLICT DO NOTHING", (ident,)).rowcount == 1
-        except (psycopg.errors.InsufficientPrivilege, psycopg.errors.CheckViolation):
-            return False        # whoever ordered it may no longer do so
+        except (psycopg.errors.InsufficientPrivilege, psycopg.errors.CheckViolation, psycopg.errors.RaiseException):
+            return False        # whoever ordered it may no longer do so, or the device has had too many
 
     def due(self) -> list[tuple[str, bytes, int]]:
         """The orders to send now: topic, message, and how long it is good for.

@@ -11,6 +11,12 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **Limits on what is sent to the devices** ([docs/data-model.md](docs/data-model.md#how-much-may-be-sent-down)): a device gets at
+  most 10 commands in a minute, 3 restarts in 3 hours and 3 updates in 18 hours. An operator sends at most 60 commands in a
+  minute, and starts 20 restarts and 3 rollouts in an hour. Above that the API answers 429. The command that switches off is
+  counted apart, and a hold and a shutting out have no limit. A device that refuses commands as too many is the new alarm
+  `commands_refused`. **An existing installation must be made anew,** as the database has a new table: `./demo.sh reset`, which
+  deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **A site behind one gateway** ([docs/site.md](docs/site.md)): three emulated boards that reach the cloud only through a Linux
   gateway, `GW-0001`. They register, are configured, commanded and updated as any other device. The cloud makes the site's list
   of devices, and the site's own broker, Mosquitto, lets in nobody else. The new page **Sites** shows who waits at the door,

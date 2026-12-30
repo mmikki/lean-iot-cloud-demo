@@ -273,6 +273,46 @@ def test_whoever_loses_the_right_stops_with_it(cloud, fleet):
     assert "may no longer" in cloud.rollout(r)["why"] and b.orders.empty()
 
 
+def had_updates(cloud, serial, n):
+    """Lately, and all are over."""
+    r = cloud.one("INSERT INTO platform.rollout (version, first, at_once, order_lasts, created_by, run_by, state, finished_at) "
+                  "VALUES ('1.1.0', 1, 1, '1 hour', 'maintainer', 'maintainer', 'ended', now()) RETURNING id")
+    cloud.db.execute("INSERT INTO platform.rollout_device (rollout, serial, position) VALUES (%s, %s, 0)", (r, serial))
+    for _ in range(n):
+        cloud.db.execute("INSERT INTO platform.maintenance_order (kind, serial, version, created_by, expires_at, rollout, state, "
+                         "sent_at, finished_at) VALUES ('update', %s, '1.1.0', 'maintainer', now() + interval '1 hour', %s, "
+                         "'refused', now(), now())", (serial, r))
+
+
+def test_a_device_that_had_too_many_updates_is_ordered_none(cloud, fleet):
+    """CMD-3. It would refuse, and say nothing."""
+    a, b = fleet("ROLL-H", 2)
+    had_updates(cloud, b.serial, 3)
+    status, why = cloud.maintainer("POST", "/rollouts", {"version": "1.1.0", "devices": [a.serial, b.serial]})
+    assert status == 429 and f"{b.serial} gets at most 3" in why["error"]
+    time.sleep(1.5)
+    assert a.orders.empty() and not cloud.orders(a.serial)      # nor any of the others
+
+
+def test_too_many_updates_since_a_rollout_began_stop_it(cloud, fleet):
+    a, b = fleet("ROLL-I", 2)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    had_updates(cloud, b.serial, 3)
+    becomes(cloud, a, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "stopped")
+    assert f"{b.serial} gets at most 3" in cloud.rollout(r)["why"] and "rollout_stopped" in cloud.alarms(b.serial)
+    assert b.orders.empty()
+
+
+def test_one_that_failed_goes_once_more_only_if_it_may(cloud, ordered):
+    d, first = ordered("T-ORDER-10")
+    had_updates(cloud, d.serial, 2)
+    result(d, first, "failed")
+    until(lambda: "rollout_stopped" in cloud.alarms(d.serial))
+    assert len(cloud.orders(d.serial)) == 3
+
+
 def test_a_rollout_must_make_sense(cloud, fleet):
     a, = fleet("ROLL-G", 1)
 

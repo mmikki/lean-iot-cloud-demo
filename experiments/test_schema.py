@@ -1,5 +1,6 @@
 """docs/data-model.md, section 5: what the database itself refuses."""
 import os
+import threading
 
 import psycopg
 import pytest
@@ -75,6 +76,11 @@ def test_only_one_who_operates_may_send_a_command(as_role):
     ("demo_publisher", "DELETE FROM platform.release_file"),
     ("demo_publisher", "SELECT * FROM platform.device"),
     ("demo_publisher", "INSERT INTO platform.audit (actor, action) VALUES ('x', 'y')"),
+    ("demo_web", "UPDATE platform.sending_limit SET by_operator = 1000"),
+    ("demo_worker", "UPDATE platform.sending_limit SET to_device = NULL"),
+    ("demo_web", "DELETE FROM platform.sending_limit"),
+    ("demo_web", "INSERT INTO platform.command (serial, body, created_by, created_at, expires_at) "
+                 "VALUES ('SN-9', '{}', 'olli', now() - interval '1 day', now())"),
 ])
 def test_not_permitted(as_role, role, sql):
     with pytest.raises(errors.InsufficientPrivilege):
@@ -174,6 +180,7 @@ def test_the_web_part_can_order_no_update_but_by_a_rollout(as_role):
 
 
 def test_what_cant_be_undone_must_be_said(as_role):
+    as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 4 WHERE what = 'rollout'")
     for version, counter, said in (("1.1.0", 0, False), ("1.2.0", 1, True), ("1.3.0", 1, False), ("1.4.0", 1, False)):
         as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES (%s, 'm', %s)",
                 version, counter)
@@ -216,3 +223,185 @@ def test_the_web_part_cant_say_that_a_batch_is_done(as_role):
             as_role("demo_web", sql)
     with pytest.raises(errors.InsufficientPrivilege):
         as_role("demo_worker", BATCH, "release", "rita")
+
+
+# --- How much may be sent down ----------------------------------------------------------------
+
+PING, ON, OFF = '{"do": "ping"}', '{"do": "led", "on": true}', '{"do": "led", "on": false}'
+SEND = ("INSERT INTO platform.command (serial, body, created_by, expires_at) "
+        "SELECT %s, %s, %s, now() + interval '1 min' FROM generate_series(1, %s)")
+TOO_MANY = errors.RaiseException
+
+
+@pytest.fixture
+def fleet(as_role):
+    as_role("postgres", "INSERT INTO platform.device (serial, expected) SELECT 'F-' || n, true FROM generate_series(1, 40) n")
+    as_role("postgres", "INSERT INTO platform.operator VALUES ('otto', 'x', true, false, true)")
+    return [f"F-{n}" for n in range(1, 41)]
+
+
+def test_one_device_gets_so_many_commands_from_all_operators(as_role, fleet):
+    for who in ("olli", "otto"):
+        assert as_role("demo_web", SEND, "SN-9", PING, who, 5) == 5
+    for who in ("olli", "otto"):
+        with pytest.raises(TOO_MANY, match='Too many: SN-9 gets at most 10 of "command" in 1 min. Wait'):
+            as_role("demo_web", SEND, "SN-9", ON, who, 1)
+    assert as_role("demo_web", SEND, fleet[0], PING, "olli", 1) == 1
+
+
+def test_many_in_one_statement_are_counted_too(as_role):
+    with pytest.raises(TOO_MANY):
+        as_role("demo_web", SEND, "SN-9", PING, "olli", 11)
+    assert as_role("demo_web", "SELECT count(*) FROM platform.command") == [(0,)]
+
+
+@pytest.mark.parametrize("what, room", [
+    # Whenever it was sent, the device may get it any moment.
+    ("created_at = now() - interval '1 day'", False),
+    ("created_at = now() - interval '1 day', state = 'sent', attempts = 9", False),
+    # Over, and lately: the device may have got it just then.
+    ("created_at = now() - interval '1 day', state = 'answered', answer = '{}', attempts = 1, "
+     "answered_at = now() - interval '50 s'", False),
+    ("created_at = now() - interval '1 day', state = 'expired', attempts = 1, expires_at = now() - interval '50 s'", False),
+    ("state = 'answered', answer = '{}', attempts = 1, created_at = now() - interval '1 day', "
+     "answered_at = now() - interval '61 s'", True),
+    ("state = 'expired', attempts = 1, created_at = now() - interval '1 day', expires_at = now() - interval '61 s'", True),
+    # It never got it.
+    ("state = 'expired', created_at = now() - interval '1 day', expires_at = now()", True)])
+def test_what_waits_for_a_device_counts_until_it_is_over(as_role, what, room):
+    """Or a day's commands would all come at once, to a device that was away."""
+    as_role("demo_web", SEND, "SN-9", PING, "olli", 10)
+    as_role("postgres", f"UPDATE platform.command SET {what}")
+    if room:
+        assert as_role("demo_web", SEND, "SN-9", PING, "olli", 10) == 10
+    with pytest.raises(TOO_MANY):
+        as_role("demo_web", SEND, "SN-9", PING, "olli", 1)
+
+
+def test_what_makes_a_device_safe_is_counted_apart(as_role):
+    as_role("demo_web", SEND, "SN-9", ON, "olli", 10)
+    for body in ('{"do": "led", "on": false, "x": 1}', '{"do": "led", "on": "false"}', '{"do": "valve", "on": false}'):
+        with pytest.raises(TOO_MANY, match='"command"'):        # it only looks like it
+            as_role("demo_web", SEND, "SN-9", body, "olli", 1)
+    assert as_role("demo_web", SEND, "SN-9", OFF, "olli", 10) == 10
+    with pytest.raises(TOO_MANY, match='"off"'):
+        as_role("demo_web", SEND, "SN-9", OFF, "olli", 1)
+    assert as_role("demo_web", ASK, "hold", "olli") == 1        # never limited
+
+
+def test_an_operator_sends_so_many_to_all_devices(as_role, fleet):
+    for serial in fleet[:6]:
+        assert as_role("demo_web", SEND, serial, PING, "olli", 10) == 10
+    with pytest.raises(TOO_MANY, match='Too many: olli may send at most 60 of "command" in 1 min. Wait'):
+        as_role("demo_web", SEND, fleet[6], PING, "olli", 1)
+    assert as_role("demo_web", SEND, fleet[6], PING, "otto", 1) == 1
+    assert as_role("demo_web", SEND, fleet[6], OFF, "olli", 1) == 1
+    as_role("postgres", "UPDATE platform.command SET created_at = created_at - interval '61 s'")
+    assert as_role("demo_web", SEND, fleet[6], PING, "olli", 1) == 1
+
+
+RESTART_OF = RESTART.replace("'SN-9'", "%s")
+OVER = "UPDATE platform.maintenance_order SET state = 'done', sent_at = now(), finished_at = now() WHERE finished_at IS NULL"
+
+
+def test_restarts_are_few(as_role, fleet):
+    for _ in range(3):
+        as_role("demo_web", RESTART, "mia")
+        as_role("demo_worker", OVER)
+    with pytest.raises(TOO_MANY, match='SN-9 gets at most 3 of "restart" in 3 hours'):
+        as_role("demo_web", RESTART, "otto")
+    for serial in fleet[:17]:
+        as_role("demo_web", RESTART_OF, serial, "mia")
+    with pytest.raises(TOO_MANY, match='mia may send at most 20 of "restart" in 1 hour'):
+        as_role("demo_web", RESTART_OF, fleet[17], "mia")
+    assert as_role("demo_web", RESTART_OF, fleet[17], "otto") == 1
+    as_role("postgres", "UPDATE platform.maintenance_order SET created_at = created_at - interval '181 min', "
+            "finished_at = finished_at - interval '181 min'")
+    assert as_role("demo_web", RESTART, "mia") == 1
+
+
+def test_an_order_that_was_never_sent_doesnt_count_for_the_device(as_role):
+    for _ in range(5):
+        as_role("demo_web", RESTART, "mia")
+        as_role("demo_worker", "UPDATE platform.maintenance_order SET state = 'expired', finished_at = now() "
+                "WHERE finished_at IS NULL")
+    assert as_role("demo_web", RESTART, "mia") == 1
+
+
+def test_updates_are_few(as_role):
+    """A device's are counted for each order, as the worker may repeat one. An operator's for each rollout."""
+    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
+    for _ in range(3):
+        assert as_role("demo_web", "SELECT platform.too_many_for('SN-9', 'update')") == [(None,)]
+        as_role("demo_worker", UPDATE, "1.1.0")
+        as_role("demo_worker", OVER.replace("done", "failed"))
+    with pytest.raises(TOO_MANY, match='SN-9 gets at most 3 of "update" in 18 hours'):
+        as_role("demo_worker", UPDATE, "1.1.0")
+    assert "at most 3" in as_role("demo_web", "SELECT platform.too_many_for('SN-9', 'update')")[0][0]
+    assert as_role("demo_web", RESTART, "mia") == 1         # another kind
+    for _ in range(2):
+        as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
+    with pytest.raises(TOO_MANY, match='mia may send at most 3 of "rollout" in 1 hour'):
+        as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
+
+
+def test_without_a_number_nothing_is_sent(as_role):
+    as_role("postgres", "DELETE FROM platform.sending_limit WHERE what = 'command'")
+    with pytest.raises(errors.NoDataFound):
+        as_role("demo_web", SEND, "SN-9", PING, "olli", 1)
+
+
+@pytest.fixture
+def web():
+    """Connections of the web part, whose rows are really written: to try several at once."""
+    made = []
+
+    def connect():
+        c = psycopg.connect(DSN)
+        made.append(c)
+        c.execute("SET ROLE demo_web")
+        c.commit()
+        return c
+    with psycopg.connect(DSN, autocommit=True) as admin:
+        admin.execute("INSERT INTO platform.operator VALUES ('olli', 'x', true, false, false)")
+        admin.execute("INSERT INTO platform.device (serial, expected) VALUES ('SN-9', true)")
+        yield connect
+        for c in made:
+            c.close()
+        for sql in ("command", "device WHERE serial = 'SN-9'", "operator WHERE name = 'olli'"):
+            admin.execute("DELETE FROM platform." + sql)
+
+
+def test_two_at_the_same_moment_dont_both_get_the_last_place(web):
+    a, b = web(), web()
+    a.execute(SEND, ("SN-9", PING, "olli", 10))
+    got = []
+
+    def second():
+        try:
+            b.execute(SEND, ("SN-9", PING, "olli", 1))
+            got.append("sent")
+        except TOO_MANY:
+            got.append("too many")
+    t = threading.Thread(target=second)
+    t.start()
+    t.join(1)
+    assert t.is_alive() and not got         # it waits for the first one's end
+    a.commit()
+    t.join(5)
+    assert got == ["too many"]
+
+
+def test_nobody_counts_with_an_old_view(web):
+    """Whoever controls the web part chooses how its transactions see the others, and when they begin."""
+    old = web()
+    old.execute("SELECT now()")
+    old.execute(SEND, ("SN-9", PING, "olli", 1))
+    assert old.execute("SELECT created_at > now() FROM platform.command").fetchone()[0]
+    old.commit()
+    for level in (psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE):
+        c = web()
+        c.isolation_level = level
+        with pytest.raises(errors.InsufficientPrivilege):
+            c.execute(SEND, ("SN-9", PING, "olli", 1))

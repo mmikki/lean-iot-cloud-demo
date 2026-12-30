@@ -111,6 +111,8 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | REG-3 | M | 4 | A device that hasn't been connected for 36 hours, or whose checks have stopped for as long, raises an alarm. Many at once raise one, and our own outage none. |
 | CMD-1 | M | 1 | A command goes only to a device whose current registration is answered `stored`, and has an ID and an expiry. |
 | CMD-2 | M | 1 | An unanswered command is sent again with the same ID until it is answered or expires. The operator sees which. |
+| CMD-3 | M | 4 | A device gets only so many commands, restarts and updates in a time, and so does the fleet from one operator. The database keeps to it, whatever the web part does. Nothing else can use up what makes a device safer: a hold and a shutting out have no limit, and the command that switches off is counted apart. |
+| CMD-4 | M | 4 | A device that refuses commands as too many raises an alarm, and gets its other commands a minute later. |
 | TEL-1 | M | 1 | Telemetry from a released device is stored and shown on a small chart. |
 | TEL-2 | M | 1 | Telemetry has its own tables and its own code interface, so an integrator can send it elsewhere without touching the platform's part. |
 | TEL-3 | M | 1 | Telemetry is deleted after a set time, 7 days by default. |

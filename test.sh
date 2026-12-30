@@ -39,6 +39,8 @@ podman run -d --init --name ${p}_tests --network ${p}_inside --network ${p}_site
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 # A volume without a name would stay behind after ./demo.sh reset: compose.yaml must name each that an image asks for.
+# The tests start dozens of rollouts in one operator's name. Every other limit is the demo's own.
+podman exec ${p}_db_1 psql -q -U postgres -d demo -c "UPDATE platform.sending_limit SET by_operator = 1000 WHERE what = 'rollout'"
 unnamed=$(podman ps -aq --filter name="^${p}_" | xargs podman inspect --format '{{$c := .Name}}{{range .Mounts}}{{if eq .Type "volume"}}{{$c}} {{.Name}} {{.Destination}}{{"\n"}}{{end}}{{end}}' | grep -E ' [0-9a-f]{64} ' || true)
 [ -z "$unnamed" ] || { echo "FAILED  volumes without a name:"; echo "$unnamed"; exit 1; }
 py() { podman exec ${p}_tests python -m pytest -q -p no:cacheprovider -W ignore::pytest.PytestUnknownMarkWarning "$@"; }
@@ -60,7 +62,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands access batches watch sites site untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands sending access batches watch sites site untrusted configuration api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.

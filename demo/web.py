@@ -167,6 +167,33 @@ class Attempts:
             self.failed.append(time.monotonic())
 
 
+class Refusals:
+    """What the database's limits refused is in the audit, but once a minute for each operator: it is kept for ever, and
+    whoever tries again and again mustn't fill it."""
+
+    def __init__(self):
+        self.noted, self.lock = {}, threading.Lock()
+
+    def refused(self, who: dict, serial: str | None, why: str) -> HTTPException:
+        with self.lock:
+            new = self.noted.get(who["name"], float("-inf")) < time.monotonic() - 60
+            if new:
+                self.noted[who["name"]] = time.monotonic()
+        if new:
+            with database() as db:      # another one: what was refused is rolled back
+                db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, 'too_many_refused', %s, %s)",
+                           (who["name"], serial, Jsonb({"why": why})))
+        return HTTPException(429, why)
+
+    @contextmanager
+    def limited(self, who: dict, serial: str | None = None):
+        """Around the transaction that sends something down (db/schema.sql, platform.sending_limit)."""
+        try:
+            yield
+        except psycopg.errors.RaiseException as e:
+            raise self.refused(who, serial, e.diag.message_primary) from None
+
+
 def signed_in(request: Request) -> dict:
     token = request.cookies.get("session", "")
     with database() as db:
@@ -256,7 +283,7 @@ ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_
 
 def app() -> FastAPI:
     api = FastAPI(title="lean-iot-cloud-demo", docs_url=None, redoc_url=None, openapi_url=None)
-    attempts = Attempts()
+    attempts, refusals = Attempts(), Refusals()
 
     @api.middleware("http")
     async def headers(request: Request, call_next):
@@ -368,7 +395,7 @@ def app() -> FastAPI:
     def send_command(who: Who, serial: Serial, body: NewCommand) -> dict:
         may(who, "operate")
         command = {"do": body.do} | ({} if body.on is None else {"on": body.on})
-        with database() as db:
+        with refusals.limited(who, serial), database() as db:
             the_device(db, serial)
             row = db.execute("INSERT INTO platform.command (serial, body, created_by, expires_at) VALUES "
                              f"(%s, %s, %s, now() + make_interval(secs => %s)) RETURNING {COMMAND}",
@@ -387,7 +414,7 @@ def app() -> FastAPI:
     @api.post(f"{v}/devices/{{serial}}/orders", status_code=202)
     def order(who: Who, serial: Serial, body: NewOrder) -> dict:
         may(who, "maintain")
-        with database() as db:
+        with refusals.limited(who, serial), database() as db:
             the_device(db, serial)
             try:
                 row = db.execute("INSERT INTO platform.maintenance_order (kind, serial, created_by, expires_at) "
@@ -440,10 +467,14 @@ def app() -> FastAPI:
     @api.post(f"{v}/rollouts", status_code=202)
     def roll_out(who: Who, body: NewRollout) -> dict:
         may(who, "maintain")
-        with database() as db:
+        with refusals.limited(who), database() as db:
             for serial in body.devices:
                 the_device(db, serial)
                 fits(db, serial, body.version)
+                # Counted again when its turn comes. But better said now than when half of the others have it.
+                too_many = db.execute("SELECT platform.too_many_for(%s, 'update') AS why", (serial,)).fetchone()["why"]
+                if too_many:
+                    raise refusals.refused(who, serial, too_many)
                 shuts_out = db.execute("SELECT platform.shuts_out(%s, %s) AS so", (serial, body.version)).fetchone()["so"]
                 if shuts_out and not body.no_way_back:
                     raise HTTPException(409, f"{body.version} shuts the version of {serial} out for good: there is no way back. "

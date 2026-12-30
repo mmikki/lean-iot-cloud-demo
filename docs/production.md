@@ -14,6 +14,7 @@ each product, and this page lists the questions.
 | Part of the demo | For production |
 |---|---|
 | The rules: store then answer, limited until released, nothing irreversible | **Keep.** They are what makes the system safe |
+| Limits on what is sent down, in the database | **Keep,** with your own numbers: [data-model.md](data-model.md#how-much-may-be-sent-down). Say which of your commands make a device safe, and count them apart |
 | The messages and their schemas | **Keep.** They are the client's contract |
 | PostgreSQL for devices, registrations, configuration and audit | **Often kept,** with backups, a standby and a maintenance plan |
 | PostgreSQL for telemetry | **Usually replaced,** by an analytics platform (section 4) |
@@ -152,6 +153,6 @@ An update can stop every device at once, so this part needs the most care.
 ## 7. Missing on purpose
 
 High availability, backups and recovery, monitoring of the platform itself,
-single sign-on, several customers, rate limits for each device, secrets
+single sign-on, several customers, limits on what each device sends, secrets
 management, a security review of the back end, data protection rules for
 your market, and a process for updating the components.

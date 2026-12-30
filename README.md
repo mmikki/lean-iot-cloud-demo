@@ -37,11 +37,11 @@ passwords. Every key and password is made new for your installation.
    changes its interval on site. The page shows the drift, and you decide.
 5. Run `./demo.sh release 1.1.0`: new firmware is signed, checked and listed under
    **Firmware**. Sign in as **maintainer**, open `FW-0001`, held or not, and **Update** it: it
-   reads the firmware, restarts on trial and confirms itself, in less than half a minute. Then try
-   `./demo.sh release 1.2.0 --broken` on it, and see it go back to 1.1.0.
-6. Under **Firmware**, start a rollout of 1.2.0 to `FW-0002` and `FW-0003`, one of them first. It
-   stops there, and the other one never gets the bad version. **End** it, make 1.3.0 without
-   `--broken`, and roll that out to all three.
+   reads the firmware, restarts on trial and confirms itself, in less than half a minute.
+6. Run `./demo.sh release 1.2.0 --broken`. Under **Firmware**, start a rollout of it to `FW-0001` and `FW-0002`,
+   one of them first. That one goes back to 1.1.0, the rollout stops, and the other one never gets the bad version.
+   **End** it, make 1.3.0 without `--broken`, and roll that out to all three. A fourth rollout within the hour is refused:
+   [how much may be sent down](docs/data-model.md#how-much-may-be-sent-down).
 7. See a device that is **connected and does nothing**. Release `DEMO-0002`, and as the operator set
    its `health` domain to `{"interval_s": 300}`: a report every 5 minutes instead of every hour. Then
    run `./demo.sh break DEMO-0002 sensor`. Within about a minute there are alarms, though it is still

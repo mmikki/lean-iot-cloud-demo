@@ -151,6 +151,7 @@ Not only the code: a mistake in the code can't break these.
 | Only an operator with `maintain` can order an update or a restart, and a device has one open order | A trigger, and a unique index |
 | No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
 | An update with no way back needs an order that says so | A trigger compares the security counters |
+| A device gets only so many commands, restarts and updates, and so does the fleet from one operator | A trigger counts what is there already, one after the other: [below](#how-much-may-be-sent-down) |
 | A release can't be changed or deleted, nor added by the worker or the web part | Only the publisher's user may add one, and no user may more |
 | A release is always in the audit | A trigger. The publisher can't write there itself |
 | A stored file is the one whose hash is stored | A check |
@@ -158,7 +159,37 @@ Not only the code: a mistake in the code can't break these.
 **What this doesn't stop:** somebody who controls the web process can act as
 any operator, because the web part tells the database who is asking. A
 production system needs a stronger tie, such as the identity provider's
-signed token checked by whoever does the work.
+signed token checked by whoever does the work. They are still held to what all
+operators together may send. Whoever controls the worker isn't, as it talks to
+the broker itself: then only the device's own limits are left.
+
+### How much may be sent down
+
+A device protects itself, and obeys only so many. A flood to the whole fleet is the cloud's to stop. The numbers are in the table
+`platform.sending_limit`, and count for these kinds:
+
+| Kind | To one device, from all operators together | From one operator, to all devices |
+|---|---|---|
+| `command` | 10 in a minute | 60 in a minute |
+| `off`: the command `led` with `on: false`, which is this device's safe state | 10 in a minute | 60 in a minute |
+| `restart` | 3 in 3 hours | 20 in an hour |
+| `update` | 3 in 18 hours, also one that the worker repeats | |
+| `rollout` | | 3 in an hour, each of at most 200 devices |
+
+- **For a device, what is open counts,** however old it is, and what is over counts until its time has passed. So a device that was
+  away doesn't get a day's commands at once. What was never sent doesn't count once it has expired.
+- **These are the reference application's numbers, or lower.** So a device that refuses some says that something is wrong. Then there
+  is the alarm `commands_refused`, and its other commands wait for a minute.
+- **Whoever asks for more gets the answer 429,** which says which limit it was. It is in the audit, once a minute for each operator.
+  It is no alarm: nobody is told of an operator who tries again and again.
+- **To change a number,** which counts at once:
+
+  ```sh
+  podman exec lean-iot-cloud-demo_db_1 psql -U postgres -d demo \
+      -c "UPDATE platform.sending_limit SET by_operator = 10 WHERE what = 'rollout'"
+  ```
+
+- **A change of the configuration has no limit yet,** neither here nor in the device.
 
 ## 6. How the worker writes
 

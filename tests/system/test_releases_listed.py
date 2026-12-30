@@ -17,5 +17,7 @@ def test_releases_are_listed_with_what_they_do_to_older_ones(cloud):
             content = cloud.one("SELECT content FROM platform.release_file WHERE (version, place) = (%s, %s)",
                                 r["version"], f["place"])
             assert (len(content), hashlib.sha256(content).hexdigest()) == (f["size"], f["sha256"])
-    added = [a["detail"]["version"] for a in cloud.operator("GET", "/audit?limit=200")[1] if a["action"] == "release_added"]
-    assert added == ["1.3.0", "1.2.0", "1.1.0"]
+    # Not by the API: it gives the newest 200 lines at most, and the other tests write there at the same time.
+    added = cloud.db.execute("SELECT detail->>'version' FROM platform.audit WHERE action = 'release_added' "
+                             "ORDER BY id").fetchall()
+    assert added == [("1.1.0",), ("1.2.0",), ("1.3.0",)]

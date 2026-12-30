@@ -128,6 +128,8 @@ stateDiagram-v2
 - **It runs in somebody's name:** whoever ordered it, or continued it last. If they lose
   the right, it stops at the next order.
 - **A device that already runs the version, or a newer one, is passed by.**
+- **A maintainer may start 3 in an hour, and a device gets 3 updates in 18 hours.** One more is refused, and a rollout
+  that comes to such a device stops: [the limits](data-model.md#how-much-may-be-sent-down).
 
 ### One device's order
 

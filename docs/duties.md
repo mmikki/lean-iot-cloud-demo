@@ -36,6 +36,7 @@ place is given.
 | Tell a person if no registration names the order in time | `due()`: the state `no_word`, and an alarm | `test_orders`: `silence_is_an_alarm_and_a_late_word_counts` |
 | Give out firmware by the piece, without a memory, from a list and never a path | `piece()`, to a device with an open order for that version only | `test_orders`: `the_pieces_are_the_file`, `only_who_was_ordered_gets_them`, `a_hostile_question` |
 | Update a few devices first, then the rest | [rollout.py](../demo/rollout.py). The web part can order an update in no other way: the database refuses it | `test_orders`: `the_first_then_the_rest_a_few_at_a_time`, `one_that_goes_back_stops_it_until_somebody_decides`, `what_isnt_sent_is_taken_back`. `experiments/test_schema.py` |
+| Limit how many commands and orders each user and service can send, to one device and to all of them | `check_sending()` in schema.sql: [the numbers](data-model.md#how-much-may-be-sent-down). The web part answers 429 | `test_sending`, `test_orders`: `a_device_that_had_too_many_updates_is_ordered_none`, `too_many_updates_since_a_rollout_began_stop_it`. `experiments/test_schema.py`, with many at the same moment |
 | Nothing that can't be undone | No operation revokes a certificate or deletes a device. One exception, which must be confirmed: a security fix that shuts the older software out | `test_access`: `shut_out_and_let_in_again`. `test_update`: `an_update_with_no_way_back_must_be_meant` |
 
 From the guide's later sections:
@@ -44,6 +45,7 @@ From the guide's later sections:
 |---|---|---|
 | Hold a device whose configuration isn't what you intend, until it is | `word()` | `test_registration_commands`: `a_released_device_with_an_old_configuration_is_held_until_it_is_right` |
 | Answer a device that asks whether it is still heard | `_check()` | `test_registration_commands`: `a_device_that_asks_whether_we_hear_it_is_answered` |
+| Raise an alarm when a device refuses some commands as too many, and don't send those again at once | `_refuses()` in handlers.py: the alarm `commands_refused`. One that the device answered isn't sent again, and its others wait for a minute. Of an order that it refuses a device says nothing: the cloud sends it again until its time is over, and then tells a person. The health report's `commands_refused` and `orders_refused` are the alarm `problem` | `test_sending`: `a_device_that_refuses_some_is_an_alarm_and_its_others_wait`, with a device made for the test: the client's own limits come with the release after 0.9.0. `test_health`: `a_device_that_refused_some_says_so_in_its_report` |
 | Treat what a device sends as untrusted | [contract.py](../demo/contract.py), and text only in [app.js](../demo/static/app.js) | `test_untrusted`, `tests/browser.py` |
 | Store the health reports, and alarm on them | [health.py](../demo/health.py): three alarms only, and [what it leaves out](health.md) | `test_health`, and `faults.py` with the real client: `a_broken_sensor_is_connected_and_not_working` |
 | Take a report with a field one doesn't know | `check_known()` in [contract.py](../demo/contract.py) | `test_health`: `a_newer_devices_report_is_taken` |

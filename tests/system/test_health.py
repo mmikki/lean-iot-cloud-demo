@@ -93,6 +93,14 @@ def test_problems_are_one_alarm_and_one_that_is_over_is_none(cloud, device):
     assert (alarm["count"], alarm["detail"]) == (2, "it reports: tank_empty")
 
 
+def test_a_device_that_refused_some_says_so_in_its_report(cloud, device):
+    """CMD-4. Of an order that it refuses it says nothing else."""
+    d = device("T-HR-REFUSED")
+    tell(cloud, d, body(problems=[{"code": "commands_refused", "since_s": 9, "count": 40},
+                                  {"code": "orders_refused", "since_s": 5}]))
+    assert cloud.alarms(d.serial)["problem"]["detail"] == "it reports: commands_refused, orders_refused"
+
+
 def test_silence_is_an_alarm_until_the_next_report(cloud, device):
     d = device("T-HR-SILENT")
     tell(cloud, d, body())

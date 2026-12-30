@@ -11,11 +11,13 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
-- The devices run the client's release 0.8.0. A device that was held while it
-  was away keeps its last messages, and sends them after its release. For an
-  existing installation: `./demo.sh down`, `./demo.sh images` and
-  `./demo.sh up`. Its emulated boards keep their firmware until you roll out
-  a new version, made with `./demo.sh release`.
+- The devices run the client's release 0.9.0. Since 0.8.0, a device that was
+  held while it was away keeps its last messages, and sends them after its
+  release. What is new in 0.9.0 is for a site whose devices reach the cloud
+  through one Linux device, which the demo doesn't have yet. For an existing
+  installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its
+  emulated boards keep their firmware until you roll out a new version, made
+  with `./demo.sh release`.
 - `./demo.sh break DEMO-0002 flood`: a device that publishes more than its own
   limit allows, and says so in its health report.
 - `MODEL-0001` no longer stays held after a reconnect if its registration was

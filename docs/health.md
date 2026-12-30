@@ -18,9 +18,9 @@ Three things are easy to see:
 3. A held device that still tells how it is. It is often the one in trouble.
 
 What a report contains, and why, is in the client's
-[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.8.0/docs/health-report.md).
+[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/health-report.md).
 What the cloud should do with it is in its
-[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.8.0/docs/cloud-guide.md),
+[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/cloud-guide.md),
 section 5. lean-iot-gateway's
 [page about it](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/health.md)
 has the costs and the reasons.

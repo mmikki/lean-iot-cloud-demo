@@ -13,7 +13,7 @@
 #   ./demo.sh down       stop; keys and data stay
 #   ./demo.sh reset      stop, and delete every key and all data of the demo
 # DEMO_PORT is the page's port, 8080. DEMO_NET is the first three numbers of
-# the demo's own network, 10.213.77: set another, for every command, if this
+# the demo's own networks, 10.213.77: set another, for every command, if this
 # computer uses that one.
 set -eu
 cd "$(dirname "$0")"
@@ -61,7 +61,7 @@ passwords() {
 }
 
 # podman-compose leaves them, and with them the addresses they were made with.
-networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_web" >/dev/null 2>&1 || true; }
+networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_site" "${project}_web" >/dev/null 2>&1 || true; }
 
 renewer() { compose run --rm --no-deps -T renewer python3 /usr/local/lib/demo/renewer.py "$1"; }
 
@@ -73,7 +73,7 @@ images() {
     }
     again=${1:-}
     build lean-iot-cloud-demo .
-    for target in linux maker boards; do
+    for target in linux maker boards site-broker; do
         name=lean-iot-cloud-demo-$target; [ $target != linux ] || name=lean-iot-cloud-demo-device
         build $name device --target=$target
     done

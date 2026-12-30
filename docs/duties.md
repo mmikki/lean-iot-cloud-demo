@@ -59,10 +59,11 @@ For the devices of a site, which come through its gateway ([site.md](site.md)). 
 | The cloud must | Done in | Shown by |
 |---|---|---|
 | Let a gateway speak for its own site's devices only | [sites.py](../demo/sites.py): `speaks_for()`, by the cloud's own database | `test_sites`: `a_gateway_speaks_for_no_device_of_another_site`, `a_device_that_is_no_gateway_speaks_for_nobody` |
-| Release a device: first the list, then `stored` | `word()` in [handlers.py](../demo/handlers.py), and `lets_in()` | `test_sites`: `stored_never_comes_before_the_list`, `a_state_from_before_the_hold_doesnt_count` |
+| Release a device: first the list, then `stored` | `word()` in [handlers.py](../demo/handlers.py), and `lets_in()` | `test_sites`: `stored_never_comes_before_the_list`, `a_state_from_before_the_hold_doesnt_count`. `site_alone.py`, with the real site |
 | Hold or shut out: the cloud at once, then the list | `message()` in handlers.py, whatever the gateway does | `test_sites`: `a_held_device_is_held_whatever_its_site_does`, `one_that_is_shut_out_is_off_the_list` |
 | Release many in one change of the list | `step()`: every half a second, if anything has changed | `test_sites`: `many_releases_make_few_lists` |
 | Alarm when the site uses another list than ours, or says nothing for 40 minutes | `look()` | `test_sites`: `the_list_is_the_clouds_own`, `a_site_that_says_nothing_any_more` |
 | **Notice at a site: which devices are connected, one that tries another's topic, two with one identity** | **Not done.** Only the site's own broker sees it, and the contract has no place for it yet: site.md, section 6 | |
-| **Take the readings in batches, each once** | **Not done.** They come one by one, and a cut link loses them: site.md, section 1 | |
+| **Take the readings in batches, each once** | **Not done.** They come one by one, and late or not at all after a cut link: site.md, section 1 | |
+| Show the devices at a site's door, so that somebody can approve them | `GET /sites`, and the page **Sites** | `test_site`: `one_that_isnt_on_the_list_is_mute_and_the_cloud_is_told`, `a_device_that_is_moved_here_registers_and_one_that_is_taken_away_is_mute`, `tests/browser.py` |
 | **Take a technician's changes to the list** | **Not done.** They are an alarm, and the list can only be sent again | |

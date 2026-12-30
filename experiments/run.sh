@@ -14,7 +14,7 @@ secret() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
 api=$(secret) dbpw=$(secret) admin=$(secret)
 printf %s "$dbpw" > $run/secrets/db-password
 printf 'worker:%s:administrator:connections,access_control\n' "$api" > $run/secrets/api-key
-cp $run/pki/*-ca.pem $run/secrets/; cat $run/pki/broker.pem $run/pki/broker.key > $run/tls/broker.pem; chmod 644 $run/secrets/* $run/tls/*
+cp $run/pki/*-ca.pem $run/secrets/; cp $run/pki/manufacturer-ca.pem $run/secrets/device-cas.pem; cat $run/pki/broker.pem $run/pki/broker.key > $run/tls/broker.pem; chmod 644 $run/secrets/* $run/tls/*
 podman network create $n >/dev/null
 podman run -d --name $n-db --network $n --network-alias db -e POSTGRES_DB=demo -e POSTGRES_PASSWORD="$admin" \
     -v "$PWD/db/schema.sql:/docker-entrypoint-initdb.d/1.sql:ro,z" docker.io/library/postgres:18 >/dev/null

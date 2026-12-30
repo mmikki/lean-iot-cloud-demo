@@ -77,6 +77,7 @@ paths:
       summary: Every device that has ever connected, or that the factory told of
       parameters:
         - { name: access, in: query, schema: { $ref: '#/components/schemas/Access' } }
+        - { name: site, in: query, description: 'Those of this site, its gateway too', schema: { $ref: '#/components/schemas/Serial' } }
         - { name: after, in: query, description: The last serial number of the page before, schema: { $ref: '#/components/schemas/Serial' } }
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -209,6 +210,20 @@ paths:
                 site: { description: 'null: away from its site', oneOf: [{ $ref: '#/components/schemas/Serial' }, { type: 'null' }] }
                 reason: { type: string, minLength: 1, maxLength: 200 }
       responses: *asked
+
+  /sites:
+    get:
+      tags: [devices]
+      operationId: listSites
+      summary: Every site, and what its gateway said last
+      description: |
+        What a gateway says is its word, not a proof. Who is of the site is in
+        `/devices?site=`: a device moves with `PUT /devices/{serial}/site`.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { description: By name, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Site' } } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /requests/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
@@ -589,6 +604,28 @@ components:
         gateway: { type: boolean, description: It speaks for the other devices of its site }
         via: { type: [string, 'null'], description: 'The gateway that its newest registration came by. null: none. Then `online` is only what we know of that gateway: nobody tells the cloud whether the device itself is connected' }
         alarms: { type: integer, description: How many are open }
+    Site:
+      type: object
+      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more]
+      properties:
+        name: { $ref: '#/components/schemas/Serial' }
+        gateway: { type: [string, 'null'], description: Its serial number }
+        heard_at: { description: 'When the site last said how it is. null: never', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        uses_our_list: { type: [boolean, 'null'], description: 'Whether its broker lets in the devices that we want. null: it never said, or we never sent a list' }
+        connected: { type: [integer, 'null'], description: 'How many of its devices are connected to its broker. Which ones, it does not say' }
+        refused:
+          type: array
+          description: Genuine devices that tried in the last day, and aren't on the list. The newest first
+          items:
+            type: object
+            required: [serial, known, site, first_at, last_at]
+            properties:
+              serial: { $ref: '#/components/schemas/Serial' }
+              known: { type: boolean, description: 'false: it is no device of ours, so it cannot be moved to the site' }
+              site: { type: [string, 'null'], description: 'The site that it belongs to now, by our database' }
+              first_at: { $ref: '#/components/schemas/Time' }
+              last_at: { $ref: '#/components/schemas/Time' }
+        refused_more: { type: integer, description: How many more tried than these }
     DeviceDetail:
       allOf:
         - $ref: '#/components/schemas/Device'

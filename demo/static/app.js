@@ -68,6 +68,10 @@ const time = (t) => (t ? new Date(t).toLocaleString() : "never");
 const state = (kind, text) => el("span", { class: `state ${kind}` }, text);
 const access = (d) => state({ released: "good", limited: "warn", blocked: "bad" }[d.access],
   { released: "Released", limited: "Held", blocked: "Shut out" }[d.access]);
+// Of a site's device only its gateway's connection is known: nobody tells the cloud about the device's own.
+const connection = (d) => (d.via === null ? state(d.online ? "good" : "", d.online ? "Connected" : "Not connected")
+  : el("span", {}, state(d.online ? "good" : "", d.online ? "By " : "Not connected. It came by "), link(d.via)));
+const link = (serial) => el("a", { href: `#/device/${encodeURIComponent(serial)}` }, serial);
 const table = (heads, rows, none) => (rows.length
   ? el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", { scope: "col" }, h)))),
     el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el("td", {}, c)))))))
@@ -172,12 +176,49 @@ function health() {
 function devicesPage() {
   const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Health", "Software", "Last heard", "Alarms"], devices.map((d) => [
     el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), d.expected ? null : el("span", { class: "quiet" }, " unknown to the factory")),
-    access(d), d.online ? state("good", "Connected") : state("", "Not connected"), healthState(d), d.version || "", when(d.seen_at), d.alarms || "",
+    access(d), connection(d), healthState(d), d.version || "", when(d.seen_at), d.alarms || "",
   ]), "No devices"));
   const open = alarms(null);
   page("Devices", [open, list], async () => {
     const [d, a] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/alarms")]);
     list.show(d); open.show(a);
+  });
+}
+
+function sitesPage() {
+  const reason = el("input", { placeholder: "Reason, for the audit", "aria-label": "Reason", maxlength: "200", size: "30" });
+  const move = (serial, site, label, done) => el("button", { disabled: !session.can_release, onclick: doing(async () => {
+    if (!reason.value.trim()) { reason.focus(); throw new Error("Write a reason first"); }
+    await ask("PUT", `/devices/${encodeURIComponent(serial)}/site`, { site, reason: reason.value.trim() }, done);
+    reason.value = "";
+  }) }, label);
+  const about = part("How a site works here", () => [
+    el("p", { class: "quiet" }, "The devices of a site reach the cloud only through its gateway. Hold the gateway, and the whole site is held. "
+      + "Readings go one by one: while the link to the cloud is cut, they come late, or are lost."),
+    el("div", { class: "row" }, reason, el("span", { class: "quiet" }, "For adding a device to a site, or taking it away. It needs the right to release"))]);
+  about.show(null);
+  const list = part("Sites", (sites) => (sites.length ? sites.map((s) => {
+    const gateway = s.devices.find((d) => d.gateway), others = s.devices.filter((d) => !d.gateway);
+    return el("div", { class: "domain", "data-site": s.name },
+      el("h3", {}, s.name),
+      gateway ? el("p", {}, "Gateway ", link(gateway.serial), " ", access(gateway), " · ", connection(gateway), " · ",
+        s.heard_at ? `the site last said how it is at ${time(s.heard_at)}` : "the site hasn't said how it is") : el("p", {}, state("bad", "It has no gateway")),
+      s.heard_at ? el("p", {}, s.uses_our_list ? state("good", "It lets in whom we want") : state("warn", "It uses another list than ours"),
+        ` · ${s.connected} of its devices connected there`) : null,
+      table(["Device", "Access", "Way to the cloud", "Health", "Software", "Last heard", ""], others.map((d) => [
+        link(d.serial), access(d), d.via ? connection(d) : el("span", { class: "quiet" }, "Hasn't registered yet. It asks again at least every 5 minutes, if it is there"), healthState(d), d.version || "", when(d.seen_at),
+        move(d.serial, null, "Take away", `${d.serial} is no device of ${s.name} any more`)]), "No devices"),
+      s.refused.length ? el("h4", {}, "At its door ", el("span", { class: "quiet" }, "genuine devices that aren't of the site, and can't say anything there")) : null,
+      s.refused.length ? table(["Device", "Came first", "Came last", ""], s.refused.map((r) => [
+        r.known ? link(r.serial) : r.serial, when(r.first_at), when(r.last_at),
+        !r.known ? el("span", { class: "quiet" }, "Unknown to the cloud") : r.site === s.name ? el("span", { class: "quiet" }, "Added")
+          : move(r.serial, s.name, `Add to ${s.name}`, `${r.serial} is a device of ${s.name}`)]), "") : null,
+      s.refused_more ? el("p", { class: "quiet" }, `And ${s.refused_more} more`) : null);
+  }) : el("p", { class: "quiet" }, "No sites")));
+  page("Sites", [about, list], async () => {
+    const sites = await api("GET", "/sites?limit=200");
+    const devices = await Promise.all(sites.map((s) => api("GET", `/devices?limit=200&site=${encodeURIComponent(s.name)}`)));
+    list.show(sites.map((s, i) => ({ ...s, devices: devices[i] })));
   });
 }
 
@@ -197,6 +238,7 @@ function batchesPage() {
   const pace = el("input", { type: "number", min: "1", max: "100", value: "5", "aria-label": "Devices a second" });
   const boxes = el("div", { class: "row" });
   const fit = () => devices.filter(([, now]) => MANY[action.value][1].includes(now)).map(([serial]) => serial);
+  const gateways = () => new Set(devices.filter(([, , gateway]) => gateway).map(([serial]) => serial));
   const go = el("button", { onclick: doing(async () => {
     const list = fit().filter((s) => chosen.has(s));
     if (!list.length) throw new Error("Choose at least one device");
@@ -208,7 +250,7 @@ function batchesPage() {
   function offer() {
     const list = fit();
     boxes.replaceChildren(...(list.length ? list.map((serial) => el("label", {}, el("input", { type: "checkbox", checked: chosen.has(serial),
-      onchange: (e) => (e.target.checked ? chosen.add(serial) : chosen.delete(serial)) }), ` ${serial}`)) : [el("span", { class: "quiet" }, "No device to do this to")]));
+      onchange: (e) => (e.target.checked ? chosen.add(serial) : chosen.delete(serial)) }), ` ${serial}${gateways().has(serial) ? " (with its whole site)" : ""}`)) : [el("span", { class: "quiet" }, "No device to do this to")]));
     go.disabled = !may(action.value) || !list.length;
   }
   const form = part("Change many devices", () => [
@@ -229,7 +271,7 @@ function batchesPage() {
   }) : el("p", { class: "quiet" }, "None yet")));
   page("Batches", [form, list], async () => {
     const [d, b] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/batches?limit=20")]);
-    const now = d.map((x) => [x.serial, x.access]);
+    const now = d.map((x) => [x.serial, x.access, x.gateway]);
     if (JSON.stringify(now) !== JSON.stringify(devices) || !boxes.children.length) { devices = now; offer(); }
     list.show(b);
   });
@@ -311,10 +353,14 @@ function devicePage(serial) {
     reason.value = "";
   }) }, label);
   const now = part("Access", (d) => el("p", {}, access(d), " ", el("span", { class: "quiet" }, `since ${time(d.access_at)}: ${d.access_reason}`), " · ",
-    d.online ? state("good", "Connected") : state("", "Not connected"), ` · last heard ${time(d.seen_at)}`));
+    connection(d), ` · last heard ${time(d.seen_at)}`));
   now.node.append(el("div", { class: "row" }, reason,
     change("release", "Release", can.can_release), change("hold", "Hold", can.can_operate),
     change("block", "Shut out", can.can_release), change("unblock", "Let in again", can.can_release)));
+  const place = part("Site", (d) => (d.gateway
+    ? el("p", {}, "It is the gateway of ", el("a", { href: "#/sites" }, d.site), ". ", state("warn", "To hold it, or to shut it out, cuts off every device of its site."))
+    : el("p", {}, d.site ? "It belongs to " : "It belongs to no site, and comes to the cloud directly.", d.site && el("a", { href: "#/sites" }, d.site),
+      d.site && ". Whether it is connected there, nobody tells the cloud: only its gateway's connection is known.")));
 
   const reg = part("Registration", (r) => (r ? [
     el("p", {}, `Answered ${r.answer} at ${time(r.answered_at)}`),
@@ -337,10 +383,10 @@ function devicePage(serial) {
 
   const config = configuration(path, can);
   const open = alarms(serial), how = health();
-  page(serial, [open, now, how, telemetry, commands, config, software, reg], async () => {
+  page(serial, [open, now, place, how, telemetry, commands, config, software, reg], async () => {
     const [d, c, k, o, f, t, a, h] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
       api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200"), api("GET", `${path}/health-reports?limit=20`)]);
-    now.show(d); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
+    now.show(d); place.show({ site: d.site, gateway: d.gateway }); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
     open.show(a.filter((x) => x.serial === serial));
     for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
   });
@@ -476,7 +522,7 @@ function route() {
     el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));
   const device = location.hash.match(/^#\/device\/(.+)$/);
   if (device) return devicePage(decodeURIComponent(device[1]));
-  return ({ "#/audit": auditPage, "#/firmware": firmwarePage, "#/batches": batchesPage }[location.hash] || devicesPage)();
+  return ({ "#/audit": auditPage, "#/firmware": firmwarePage, "#/batches": batchesPage, "#/sites": sitesPage }[location.hash] || devicesPage)();
 }
 window.addEventListener("hashchange", route);
 api("GET", "/session").then((s) => { session = s; }, () => {}).then(route);

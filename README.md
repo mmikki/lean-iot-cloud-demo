@@ -18,7 +18,7 @@ device.
 ## Try it
 
 You need Podman (or Docker, not tested yet) and Python 3 on Linux. The
-first start builds four container images, and downloads several more. One of
+first start builds five container images, and downloads several more. One of
 them holds a compiler and takes 1.7 GB.
 
 ```sh
@@ -49,11 +49,14 @@ passwords. Every key and password is made new for your installation.
    `./demo.sh break DEMO-0002 modem` gives it a simulated modem with a strong signal and a bad connection.
    With `flood` it publishes more than its own limit allows, and says so.
    If the first report came too soon to show it all, the next one does, or run the command again.
-8. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
+8. See a **site behind one gateway**. Under **Sites**, `FW-0101` to `FW-0103` are plugged in at `site-1`, and reach the cloud
+   only through `GW-0001`. As the releaser, release the gateway, then `FW-0101`: it does all that the others do. `FW-0103` is
+   genuine, but nobody said that it belongs there. **Add** it, and it registers within five minutes.
+9. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
    at once. Then look at the audit. The cloud does it without you to a device that tries to publish or
    to listen as another one. `./demo.sh down` and `ACT_BY_ITSELF=no ./demo.sh up` turn that off.
 
-`DEMO-…` devices run the real client on Linux. `FW-…` devices run it as firmware, on
+`DEMO-…` devices and the gateway run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a
 seed: a real device needs a real source. `MODEL-0001` is a small Python model of
 a device, because the client's reference application takes no local edits.
@@ -73,7 +76,7 @@ installation of their own.
 | [docs/architecture.md](docs/architecture.md) | How it is built, and why |
 | [docs/data-model.md](docs/data-model.md) | The tables, what they mean, and the rules the database keeps |
 | [api/openapi.yaml](api/openapi.yaml) | The web API |
-| [docs/site.md](docs/site.md) | A site whose devices reach the cloud through one gateway. So far, only the cloud's side is built |
+| [docs/site.md](docs/site.md) | A site whose devices reach the cloud through one gateway: its own broker, and who is let in there |
 | [docs/software-updates.md](docs/software-updates.md) | How devices get new software, and what stops a bad version |
 | [docs/health.md](docs/health.md) | How a device tells how it is, and what raises an alarm |
 | [docs/duties.md](docs/duties.md) | Each duty of the cloud, where the demo does it, and the test that shows it |

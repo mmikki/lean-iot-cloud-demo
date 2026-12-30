@@ -1,6 +1,7 @@
 """Runs one iotc-ref for each device the factory made, and starts it again
 when it ends, as a service manager would: exit code 3 is the application
-asking for a restart.
+asking for a restart. A device with a forwarder's settings is a site's gateway
+(docs/site.md), and is alone in its container.
 
     run_devices.py break DEMO-0002 sensor|modem|flood      docs/health.md, section 5
     run_devices.py repair DEMO-0002
@@ -85,6 +86,11 @@ def device(home: Path) -> None:
                "--register", "--reg-ack-timeout", "2000", "--io", "sim", "--session-expiry", "3600", "--health",
                # Does the cloud still hear it? Twice a day. The monitor that would restart it isn't here.
                "--monitor-check", os.environ.get("CHECK_S", "43200"), "--model", "demo-sensor"]
+    if (home / "forwarder.json").exists():
+        # Its limit counts what it forwards too: for the site's devices, and for pieces of their firmware.
+        command = ["iotc-ref-gateway", *command[1:], "--forwarder", str(home / "forwarder.json"), "--site-dir", "/site",
+                   "--publish-limit", "50,200000"]
+        command[command.index("--model") + 1] = "demo-gateway"
     while not stopping.is_set():
         has = fault(home)
         with noisy_modem() if has[0] == "modem" else contextlib.nullcontext([]) as more:

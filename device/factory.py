@@ -4,10 +4,10 @@ real manufacturer's CA key is never on a computer like this one, and a real
 device makes its key in its secure element.
 
 Each directory under /out is a volume of its own, for one part alone:
-  ca       both CAs' keys, for the tests' extra devices; nothing else mounts it
+  ca       all three CAs' keys, for the tests' extra devices; nothing else mounts it
   db       PostgreSQL's administrator's password
   setup    what db/setup.py needs: all database passwords, the operators', the devices' names
-  emqx     both CAs, the broker's database password, the worker's API key
+  emqx     the CAs, the broker's database password, the worker's API key
   worker   the platform's CA, its passwords
   tls      a volume in each: ca, the platform CA's key, for the renewer alone; broker and worker, their certificates with
            their keys, which the renewer makes (renewer.py)
@@ -16,9 +16,17 @@ Each directory under /out is a volume of its own, for one part alone:
   model    the model device's key and certificate (model_device.py)
   publisher  its database password (demo/publish.py)
   boards   each emulated board's token, and the platform's CA (run_boards.py)
+And for the site (docs/site.md):
+  gateway      its token, its forwarder's settings and password, and the platform's CA (run_devices.py)
+  site-broker  the gateway's certificate with its key, the manufacturer's CA, and the rules it starts with
+  site-program its name and password at the site's broker (site_program.py)
+  site-boards  as boards, with the gateways' CA in place of the platform's
+  site-list, site-socket, site-state  empty, each for the one who writes there
 """
 
+import base64
 import datetime as dt
+import hashlib
 import json
 import os
 import secrets
@@ -37,16 +45,21 @@ OUT = Path(os.environ.get("DEMO_OUT", "/out"))
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
-         "boards": 10007, "publisher": 10008, "ca": 0}
+         "boards": 10007, "publisher": 10008, "gateway": 10010, "site-broker": 10011, "site-program": 10012,
+         "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012, "ca": 0}
 PEM = ser.Encoding.PEM
 # The firmware's network stack looks up no name without a dot, so the broker has one with.
 SERVER_NAMES = ("emqx", "emqx.internal")
 RENEWER = 10009
+SITE, GATEWAY, SITE_BOARDS = "site-1", "GW-0001", ("FW-0101", "FW-0102")
+AT_ITS_DOOR = "FW-0103"         # it is plugged in there, and the cloud doesn't know that it belongs there
+GATEWAY_NAME = "gw-0001.gw.demo.internal"
 # Without it, as in lean-iot-gateway's tests, the broker's and the worker's first certificates are made here, and the only ones.
 RENEWED = os.environ.get("DEMO_RENEWER") == "yes"
 
 
-def certificate(name: str, public_key, issuer, *, ca=False, server=(), days=365) -> x509.Certificate:
+def certificate(name: str, public_key, issuer, *, ca=False, server=(), client=False, days=365) -> x509.Certificate:
+    """For a client, or for a server with these names. `client`: for both, as a gateway's."""
     issuer_key, issuer_cert = issuer
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name),
                          x509.NameAttribute(NameOID.SERIAL_NUMBER, name)])
@@ -60,8 +73,9 @@ def certificate(name: str, public_key, issuer, *, ca=False, server=(), days=365)
          .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), False)
          .add_extension(x509.KeyUsage(not ca, False, False, False, False, ca, ca, False, False), True))
     if not ca:
-        use = ExtendedKeyUsageOID.SERVER_AUTH if server else ExtendedKeyUsageOID.CLIENT_AUTH
-        b = b.add_extension(x509.ExtendedKeyUsage([use]), False)
+        uses = [ExtendedKeyUsageOID.SERVER_AUTH] if server else []
+        uses += [ExtendedKeyUsageOID.CLIENT_AUTH] if client or not server else []
+        b = b.add_extension(x509.ExtendedKeyUsage(uses), False)
     if server:
         b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in server]), False)
     return b.sign(issuer_key, hashes.SHA256())
@@ -83,9 +97,10 @@ def write_pair(directory: Path, name: str, key, cert) -> None:
     write(directory / f"{name}.key", key.private_bytes(PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
 
 
-def device(directory: Path, serial: str, issuer) -> None:
+def device(directory: Path, serial: str, issuer, key=None, **more) -> x509.Certificate:
     """A device's token: its key is made in it and never leaves; the factory
-    signs a certificate for the public half."""
+    signs a certificate for the public half. Only a gateway's `key` comes from
+    outside, as it is in a file too."""
     home = directory / serial
     (home / "tokens").mkdir(parents=True)
     (home / "state").mkdir()
@@ -104,15 +119,22 @@ def device(directory: Path, serial: str, issuer) -> None:
 
     tool = ("pkcs11-tool", "--module", MODULE, "--token-label", serial, "--login", "--pin", pin)
     run("softhsm2-util", "--init-token", "--free", "--label", serial, "--so-pin", secrets.token_hex(8), "--pin", pin)
-    run(*tool, "--keypairgen", "--key-type", "EC:prime256v1", "--label", "idevid", "--id", "01", "--usage-sign")
+    if key is None:
+        run(*tool, "--keypairgen", "--key-type", "EC:prime256v1", "--label", "idevid", "--id", "01", "--usage-sign")
+    else:
+        write(home / "key.pem", key.private_bytes(PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+        run("softhsm2-util", "--import", str(home / "key.pem"), "--token", serial, "--pin", pin,
+            "--label", "idevid", "--id", "01")
+        (home / "key.pem").unlink()
     run(*tool, "--read-object", "--type", "pubkey", "--id", "01", "--output-file", str(home / "pub.der"))
     public = ser.load_der_public_key((home / "pub.der").read_bytes())
-    cert = certificate(serial, public, issuer, days=3650)
+    cert = certificate(serial, public, issuer, days=3650, **more)
     (home / "cert.der").write_bytes(cert.public_bytes(ser.Encoding.DER))
     run(*tool, "--write-object", str(home / "cert.der"), "--type", "cert", "--label", "idevid", "--id", "01")
     write(home / "pin", pin)
     for f in ("pub.der", "cert.der", "build.conf"):
         (home / f).unlink()
+    return cert
 
 
 def board(directory: Path, serial: str, issuer) -> None:
@@ -129,6 +151,47 @@ def board(directory: Path, serial: str, issuer) -> None:
         (area.TOKEN_LABEL, serial), (area.TOKEN_PIN, pin),
         (area.TOKEN_KEY, area.token_object(label, key.private_numbers().private_value.to_bytes(32, "big"))),
         (area.TOKEN_CERT, area.token_object(label, cert.public_bytes(ser.Encoding.DER)))]))
+
+
+def site(manufacturer, gateways, platform_ca: bytes) -> None:
+    """The gateway, and what its site's broker and program need. The two that come to that broker by its socket have names
+    that no serial number has, and nobody can guess: a device is named by its certificate there, and gets what its name has."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    cert = device(OUT / "gateway", GATEWAY, gateways, key, server=(GATEWAY_NAME,), client=True)
+    write(OUT / "gateway/platform-ca.der", platform_ca)
+    write_pair(OUT / "site-broker", "gateway", key, cert)
+    write(OUT / "site-broker/manufacturer-ca.pem", manufacturer[1].public_bytes(PEM))
+
+    name = {who: f"_{who}-{secrets.token_hex(8)}" for who in ("forwarder", "program")}
+    password = {who: secrets.token_urlsafe(24) for who in name}
+    home = OUT / "gateway" / GATEWAY
+    write(home / "forwarder.pass", password["forwarder"])
+    write(home / "forwarder.json", json.dumps({"v": 1, "local": {
+        "broker": "unix:/run/site/mqtt.sock", "client_id": name["forwarder"], "username": name["forwarder"],
+        "password_file": f"/devices/{GATEWAY}/forwarder.pass"}, "namespaces": {"local_up": "d2c/", "local_down": "c2d/"}}))
+    write(OUT / "site-program/name", name["program"])
+    write(OUT / "site-program/password", password["program"])
+
+    control = "$CONTROL/dynamic-security/v1"
+    may = {"forwarder": [("subscribePattern", "d2c/#"), ("publishClientReceive", "d2c/#"), ("publishClientSend", "c2d/#")],
+           "program": [("publishClientSend", control), ("publishClientSend", "d2c/site/state"),
+                       *((kind, topic) for kind in ("subscribePattern", "publishClientReceive")
+                         for topic in (f"{control}/response", "$SYS/broker/log/#"))]}
+
+    def client(who: str) -> dict:
+        salt, rounds = secrets.token_bytes(12), 101         # of a random password, so few are enough
+        hashed = hashlib.pbkdf2_hmac("sha512", password[who].encode(), salt, rounds)
+        return {"username": name[who], "password": base64.b64encode(hashed).decode(), "salt": base64.b64encode(salt).decode(),
+                "iterations": rounds, "roles": [{"rolename": who}]}
+    write(OUT / "site-broker/rules.json", json.dumps({
+        "defaultACLAccess": {"publishClientSend": False, "publishClientReceive": False, "subscribe": False, "unsubscribe": True},
+        "clients": [client(who) for who in may], "groups": [],
+        "roles": [{"rolename": who, "acls": [{"acltype": kind, "topic": topic, "priority": 0, "allow": True}
+                                             for kind, topic in acls]} for who, acls in may.items()]}))
+
+    for serial in (*SITE_BOARDS, AT_ITS_DOOR):
+        board(OUT / "site-boards", serial, manufacturer)
+    write(OUT / "site-boards/gateway-ca.der", gateways[1].public_bytes(ser.Encoding.DER))
 
 
 def for_the_renewer() -> None:
@@ -148,20 +211,24 @@ def for_the_renewer() -> None:
 
 def main() -> None:
     if (OUT / "ca/done").exists():
-        if not (OUT / "publisher/db-password").exists():
-            raise SystemExit("factory: this installation is from before the software updates. Its keys and data "
+        if not (OUT / "ca/gateways.key").exists():
+            raise SystemExit("factory: this installation is from before the site and its gateway. Its keys and data "
                              "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
         if RENEWED:
             for_the_renewer()
         print("factory: this installation has its keys already")
         return
+    for d in OWNER:
+        (OUT / d).mkdir(parents=True, exist_ok=True)
     for d in OWNER:     # whatever a factory that was stopped half-way left behind
         for f in (OUT / d).iterdir() if (OUT / d).exists() else ():
             shutil.rmtree(f) if f.is_dir() else f.unlink()
-    manufacturer, platform = new_ca("Demo manufacturer CA"), new_ca("Demo platform CA")
-    maker, own = (c[1].public_bytes(PEM) for c in (manufacturer, platform))
+    # The gateways have a CA of their own: their site's devices trust it, so no other device can pass for a gateway.
+    manufacturer, platform, gateways = (new_ca(f"Demo {of} CA") for of in ("manufacturer", "platform", "gateway"))
+    maker, own, theirs = (c[1].public_bytes(PEM) for c in (manufacturer, platform, gateways))
     write_pair(OUT / "ca", "manufacturer", *manufacturer)
     write_pair(OUT / "ca", "platform", *platform)
+    write_pair(OUT / "ca", "gateways", *gateways)
 
     password = {who: secrets.token_urlsafe(24) for who in ("admin", "worker", "web", "emqx", "publisher")}
     api_secret = secrets.token_urlsafe(24)
@@ -173,6 +240,7 @@ def main() -> None:
         key = ec.generate_private_key(ec.SECP256R1())
         write_pair(OUT / "worker", "worker", key, certificate("worker", key.public_key(), platform, days=30))
     write(OUT / "emqx/manufacturer-ca.pem", maker)
+    write(OUT / "emqx/device-cas.pem", maker + theirs)
     write(OUT / "emqx/platform-ca.pem", own)
     write(OUT / "emqx/db-password", password["emqx"])
     # The worker's key for EMQX's API: it may see, end and ban clients, no more.
@@ -193,12 +261,14 @@ def main() -> None:
     write(OUT / "model/platform-ca.pem", own)
     write(OUT / "model/serial", model)
     boards = [f"FW-{n:04}" for n in range(1, int(os.environ.get("DEMO_BOARDS", "3")) + 1)]
-    everyone = [*serials, *boards, model]
-    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": everyone}))
+    everyone = [*serials, *boards, model, GATEWAY, *SITE_BOARDS, AT_ITS_DOOR]
+    write(OUT / "setup/setup.json", json.dumps({"passwords": password, "operators": operators, "devices": everyone,
+                                                "site": {"name": SITE, "gateway": GATEWAY, "devices": SITE_BOARDS}}))
     for serial in serials:
         device(OUT / "devices", serial, manufacturer)
     for serial in boards:
         board(OUT / "boards", serial, manufacturer)
+    site(manufacturer, gateways, platform[1].public_bytes(ser.Encoding.DER))
     for d in ("devices", "boards"):
         write(OUT / d / "platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
 
@@ -208,7 +278,7 @@ def main() -> None:
     if RENEWED:
         for_the_renewer()
     write(OUT / "ca/done", "")
-    print(f"factory: made two CAs, {len(everyone)} devices and new passwords")
+    print(f"factory: made three CAs, {len(everyone)} devices and new passwords")
 
 
 if __name__ == "__main__":

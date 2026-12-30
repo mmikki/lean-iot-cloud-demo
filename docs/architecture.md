@@ -38,6 +38,11 @@ flowchart LR
     R -. "new certificate" .-> B
     R -. "new certificate" .-> W
     W -- "end session, shut out" --> B
+    S["The site's boards"] <-- "mutual TLS" --> L["The site's broker<br/>Mosquitto"]
+    L <-- "a socket" --> G["Gateway<br/>iotc-ref, forwarder"]
+    G <-- "mutual TLS" --> B
+    F -. "identity" .-> S
+    F -. "identity" .-> G
 ```
 
 | Part | Does | Never |
@@ -51,6 +56,7 @@ flowchart LR
 | **Maker** | Runs once, and for each release, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
 | **Publish** | Runs once for each release: checks the maker's signature with the public keys, and stores it | Changes a release, or anything else |
 | **Emulated boards** | The client's firmware on FreeRTOS, in QEMU, started by its boot loader | Has a real source of random numbers: QEMU's board has none, so it gets a seed at each start |
+| **The site:** a gateway, a broker, a program and boards | Devices that reach the cloud only through one other: [site.md](site.md), section 2 | Has a way to the cloud but the gateway's own connection |
 
 Web and worker are the same Python project, but separate processes with
 separate database users. Somebody who breaks into the web part, which is
@@ -82,6 +88,8 @@ what that means for production.
 | A-18 | Without a person, the cloud acts only on what a device tries under another's name | The broker takes the name from the certificate, so nobody else can be the cause, and no healthy device does it. When the database is away, the broker refuses each device its own topics too: acting on that would hold every healthy device at once | Acting on every alarm, or on none |
 | A-19 | A site's devices are known to one file, which takes the gateway's name off a topic and puts it on again ([site.md](site.md)) | The rest of the worker handles a device in the same way, whichever way it came | A second handler for sites, or a copy of the devices' code in the gateway |
 | A-20 | A gateway's word counts for the devices of its own site only, by our database, and gives nobody a right | A gateway that is broken into can then lie about its own site, and nothing else | Trusting the topic, as the broker lets a gateway publish anything below its name |
+| A-21 | The site's broker is Mosquitto, with its dynamic security plugin and no memory of its own. The site program gives it the rules after each start | It is small enough for a gateway, and the list stays the only word on who is let in | Rules that the broker keeps, which could differ from the list after a restart |
+| A-22 | The site has a network of its own, and its broker shares only a socket in a volume with the gateway | Nothing can be routed from the site to the cloud, whatever a program there does | One network, and rules in a firewall |
 
 ## 3. A device's first connection
 

@@ -168,21 +168,22 @@ class Attempts:
 
 
 class Refusals:
-    """What the database's limits refused is in the audit, but once a minute for each operator: it is kept for ever, and
-    whoever tries again and again mustn't fill it."""
+    """What the database's limits refused is in the audit, but once a minute for each operator and kind of limit: it is kept for
+    ever, and whoever tries again and again mustn't fill it. Of the limit `by_operator`, the database makes an alarm. So it isn't
+    left out because the same operator met a device's limit just before."""
 
     def __init__(self):
         self.noted, self.lock = {}, threading.Lock()
 
-    def refused(self, who: dict, serial: str | None, why: str) -> HTTPException:
+    def refused(self, who: dict, serial: str | None, why: str, limit: str = "to_device") -> HTTPException:
         with self.lock:
-            new = self.noted.get(who["name"], float("-inf")) < time.monotonic() - 60
+            new = self.noted.get((who["name"], limit), float("-inf")) < time.monotonic() - 60
             if new:
-                self.noted[who["name"]] = time.monotonic()
+                self.noted[who["name"], limit] = time.monotonic()
         if new:
             with database() as db:      # another one: what was refused is rolled back
                 db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, 'too_many_refused', %s, %s)",
-                           (who["name"], serial, Jsonb({"why": why})))
+                           (who["name"], serial, Jsonb({"why": why, "limit": limit})))
         return HTTPException(429, why)
 
     @contextmanager
@@ -191,7 +192,7 @@ class Refusals:
         try:
             yield
         except psycopg.errors.RaiseException as e:
-            raise self.refused(who, serial, e.diag.message_primary) from None
+            raise self.refused(who, serial, e.diag.message_primary, e.diag.constraint_name) from None
 
 
 def signed_in(request: Request) -> dict:

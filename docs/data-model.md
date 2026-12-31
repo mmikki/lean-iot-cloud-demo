@@ -165,7 +165,8 @@ Not only the code: a mistake in the code can't break these.
 | No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
 | An update with no way back needs an order that says so | A trigger compares the security counters |
 | A device gets only so many commands, restarts and updates, and so does the fleet from one operator | A trigger counts what is there already, one after the other: [below](#how-much-may-be-sent-down) |
-| A domain of a device's configuration is changed only so often | A trigger, in the same way |
+| A domain of a device's configuration is changed only so often, and one operator changes only so many of all devices | A trigger, in the same way |
+| Others are told of an operator who wants to send more than that | A trigger on the audit makes the alarm. The web part can't |
 | A release can't be changed or deleted, nor added by the worker or the web part | Only the publisher's user may add one, and no user may more |
 | A release is always in the audit | A trigger. The publisher can't write there itself |
 | A stored file is the one whose hash is stored | A check |
@@ -174,7 +175,8 @@ Not only the code: a mistake in the code can't break these.
 any operator, because the web part tells the database who is asking. A
 production system needs a stronger tie, such as the identity provider's
 signed token checked by whoever does the work. They are still held to what all
-operators together may send. Whoever controls the worker isn't, as it talks to
+operators together may send, but can keep that out of the audit, and then there
+is no alarm. Whoever controls the worker isn't, as it talks to
 the broker itself: then only the device's own limits are left.
 
 ### How much may be sent down
@@ -189,14 +191,17 @@ A device protects itself, and obeys only so many. A flood to the whole fleet is 
 | `restart` | 3 in 3 hours | 20 in an hour |
 | `update` | 3 in 18 hours, also one that the worker repeats | |
 | `rollout` | | 3 in an hour, each of at most 200 devices |
-| `change`, of one configuration domain | 15 at once, and then one each 10 minutes | |
+| `change`, of the configuration | Of one domain: 15 at once, and then one each 10 minutes | 60 in 10 minutes, of all domains together |
 
 - **For a device, what is open counts,** however old it is, and what is over counts until its time has passed. So a device that was
   away doesn't get a day's commands at once. What was never sent doesn't count once it has expired.
 - **These are the reference application's numbers, or lower.** So a device that refuses some says that something is wrong. Then there
   is the alarm `commands_refused`, and its other commands wait for a minute.
-- **Whoever asks for more gets the answer 429,** which says which limit it was. It is in the audit, once a minute for each operator.
-  It is no alarm: nobody is told of an operator who tries again and again.
+- **Whoever asks for more gets the answer 429,** which says which limit it was. It is in the audit, once a minute for each operator
+  and column of this table.
+- **An operator who asks for more than one may send is the alarm `operator_limit`,** with the name. It may be a script with a fault,
+  or somebody else with the password. Whoever may operate can close it, also that operator: the audit says who did, and it comes
+  again within a minute if they go on.
 - **To change a number,** which counts at once:
 
   ```sh
@@ -204,7 +209,7 @@ A device protects itself, and obeys only so many. A flood to the whole fleet is 
       -c "UPDATE platform.sending_limit SET by_operator = 10 WHERE what = 'rollout'"
   ```
 
-  Of `change`, the numbers are `to_device` and `then_every`.
+  Of `change`, those for a device are `to_device` and `then_every`.
 
 **Changes of the configuration** wear the device's flash. Since its release 0.11.0 the client takes 20 of a domain at once, then one
 each 10 minutes, and drops one too many without an answer. So the cloud refuses first, and says until when to wait.
@@ -215,8 +220,15 @@ each 10 minutes, and drops one too many without an answer. So the cloud refuses 
   content asked for twice in a row.
 - **A site's list has no limit here.** The worker makes it, also when a device is held, and that must never wait. A gateway's build of
   the client takes 100 changes at once, then one a minute.
-- **There is no limit for one operator over the whole fleet.** Whoever has an operator's password can change every domain of
-  every device 15 times at once.
+- **One operator makes 60 in 10 minutes,** which is faster than anybody does by hand on the page. It buys time to notice a wrong
+  change to many devices: it reaches 200 of them in 30 minutes, and 1,000 in 2 hours and 40 minutes. The empty map doesn't count
+  here, as whoever may send it may also hold every device.
+- **To put a wrong change right counts too.** Whoever has used up the 60 waits for 10 minutes at most. Until then they can hold the
+  devices, or send the empty map, and another operator has 60 of their own.
+- **For a large fleet this isn't enough.** A rollout of a configuration, to one device first and then to the others, would be better.
+  There is one for the software only.
+- **Moving a device to another site isn't limited,** though each move changes a site's list. Whoever may do that may also shut out
+  every device.
 
 ## 6. How the worker writes
 

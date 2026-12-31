@@ -81,6 +81,8 @@ def test_only_one_who_operates_may_send_a_command(as_role):
     ("demo_web", "UPDATE platform.sending_limit SET by_operator = 1000"),
     ("demo_worker", "UPDATE platform.sending_limit SET to_device = NULL"),
     ("demo_web", "DELETE FROM platform.sending_limit"),
+    ("demo_web", "INSERT INTO platform.request (kind, serial, requested_by, counts) VALUES ('configure', 'SN-9', 'olli', false)"),
+    ("demo_web", "INSERT INTO platform.alarm (serial, kind, detail) VALUES ('*olli', 'operator_limit', '')"),
     ("demo_web", "INSERT INTO platform.command (serial, body, created_by, created_at, expires_at) "
                  "VALUES ('SN-9', '{}', 'olli', now() - interval '1 day', now())"),
 ])
@@ -432,6 +434,16 @@ def test_only_what_the_device_may_get_counts(as_role):
     assert change(as_role, 1, first=20) == 1        # the worker refused one: too large, for example
 
 
+def test_what_the_worker_refused_is_new_when_it_is_asked_for_again(as_role):
+    """The device gets it for the first time."""
+    to(as_role, {"a": 1})
+    as_role("demo_worker", "UPDATE platform.request SET state = 'failed'")
+    to(as_role, {"a": 1})
+    change(as_role, 14)
+    with pytest.raises(TOO_MANY):
+        change(as_role, 1, first=20)
+
+
 def test_a_decision_is_a_change_too(as_role):
     """Also one that sends what was asked for last: the device has something else there."""
     to(as_role, {"a": 1})
@@ -441,6 +453,145 @@ def test_a_decision_is_a_change_too(as_role):
         as_role("demo_web", TO, "resolve", Jsonb({"domain": "telemetry", "how": "revert"}))
     for kind in ("hold", "configure"):              # another kind, and another domain
         assert as_role("demo_web", TO, kind, Jsonb({"domain": "mqtt", "reason": "r"})) == 1
+
+
+# One operator, all devices
+
+EACH = ("INSERT INTO platform.request (kind, serial, args, requested_by) SELECT 'configure', 'F-' || 1 + n %% 40, "
+        "jsonb_build_object('domain', 'd' || n, 'content', %s::jsonb), %s FROM generate_series(%s::int, %s) n")
+
+
+def each(as_role, first, last, who="olli", content='{"a": 1}'):
+    """Another domain each time, so that no device has too many."""
+    return as_role("demo_web", EACH, content, who, first, last)
+
+
+def test_an_operator_changes_so_many_domains_of_all_devices(as_role, fleet):
+    assert each(as_role, 1, 59) == 59
+    assert as_role("demo_web", TO, "resolve", Jsonb({"domain": "telemetry", "how": "revert"})) == 1     # a decision is one too
+    before = datetime.now(UTC)
+    with pytest.raises(TOO_MANY, match="Too many: olli may send at most 60 changes in 10 mins. "
+                                       r"Wait 10 min, until \d\d:\d\d UTC") as e:
+        each(as_role, 61, 61)
+    may_at = [(t + timedelta(minutes=11)).strftime("until %H:%M UTC") for t in (before - timedelta(seconds=5), datetime.now(UTC))]
+    assert any(t in str(e.value) for t in may_at)
+    assert each(as_role, 61, 61, who="otto") == 1               # each has their own
+    assert as_role("demo_web", ASK, "hold", "olli") == 1        # never limited
+    as_role("postgres", LATER, "9 min")
+    with pytest.raises(TOO_MANY, match="Wait 1 min"):
+        each(as_role, 62, 62)
+    as_role("postgres", LATER, "1 min")
+    assert each(as_role, 62, 121) == 60
+    with pytest.raises(TOO_MANY):
+        each(as_role, 122, 122)
+
+
+def test_the_same_content_for_each_device_is_a_change_for_each(as_role, fleet):
+    """What a wrong change to the whole fleet looks like."""
+    same = ("INSERT INTO platform.request (kind, serial, args, requested_by) "
+            "SELECT 'configure', s, %s, 'olli' FROM unnest(%s::text[]) s")
+    for domain, devices in (("telemetry", fleet), ("health", fleet[:20])):
+        assert as_role("demo_web", same, Jsonb({"domain": domain, "content": {"interval_s": 1}}), devices) == len(devices)
+    with pytest.raises(TOO_MANY):
+        as_role("demo_web", same, Jsonb({"domain": "health", "content": {"interval_s": 1}}), fleet[20:21])
+
+
+def test_the_next_waits_for_the_oldest_of_them_only(as_role, fleet):
+    each(as_role, 1, 20)
+    as_role("postgres", LATER, "7 min")
+    each(as_role, 21, 60)
+    with pytest.raises(TOO_MANY, match="Wait 3 min"):
+        each(as_role, 61, 61)
+    as_role("postgres", LATER, "3 min")
+    assert each(as_role, 61, 80) == 20
+    with pytest.raises(TOO_MANY, match="Wait 7 min"):
+        each(as_role, 81, 81)
+
+
+def test_switching_off_is_always_taken_and_is_no_change_of_the_operators(as_role, fleet):
+    """Whoever may do it may also hold every device."""
+    assert each(as_role, 1, 200, content="{}") == 200
+    assert each(as_role, 1, 60) == 60
+    with pytest.raises(TOO_MANY):
+        each(as_role, 61, 61)
+    assert each(as_role, 1, 200, content="{}") == 200
+
+
+def test_only_what_a_device_may_get_counts_for_the_operator(as_role, fleet):
+    for _ in range(3):
+        assert each(as_role, 1, 59) == 59                       # the same content: once
+    as_role("demo_worker", "UPDATE platform.request SET state = 'failed' WHERE args->>'domain' IN ('d3', 'd4')")
+    assert each(as_role, 60, 62) == 3
+    with pytest.raises(TOO_MANY):
+        each(as_role, 63, 63)
+    assert each(as_role, 1, 60, who="otto", content='{"a": 2}') == 60
+    as_role("postgres", LATER, "10 min")
+    assert each(as_role, 1, 59) == 59                           # another's was there meanwhile, so it is new again
+    with pytest.raises(TOO_MANY):
+        each(as_role, 63, 64)
+
+
+def test_whoever_waits_as_long_as_told_may(as_role, fleet):
+    """By both limits: the later time is told, whichever it is."""
+    change(as_role, 15, who="otto")
+    as_role("postgres", LATER, "8 min")
+    each(as_role, 1, 60)
+    with pytest.raises(TOO_MANY, match="olli may send at most 60 changes in 10 mins. Wait 10 min") as e:
+        change(as_role, 1, first=20)
+    assert e.value.diag.constraint_name == "by_operator"
+    with pytest.raises(TOO_MANY, match="SN-9 gets at most 15 changes.* Wait 2 min") as e:
+        change(as_role, 1, first=20, who="otto")
+    assert e.value.diag.constraint_name == "to_device"
+    as_role("postgres", LATER, "9 min")
+    change(as_role, 1, first=30, who="otto")
+    with pytest.raises(TOO_MANY, match="SN-9 gets at most 15 changes.* Wait 3 min"):        # olli's own would be 1 min
+        change(as_role, 1, first=40)
+
+
+def test_the_number_for_an_operator_is_followed_at_once(as_role, fleet):
+    each(as_role, 1, 10)
+    as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 10 WHERE what = 'change'")
+    with pytest.raises(TOO_MANY, match="olli may send at most 10 changes"):
+        each(as_role, 11, 11)
+    as_role("postgres", "UPDATE platform.sending_limit SET by_operator = NULL, operator_in = NULL WHERE what = 'change'")
+    assert each(as_role, 11, 200) == 190
+
+
+REFUSED = "INSERT INTO platform.audit (actor, action, detail) VALUES (%s, 'too_many_refused', %s)"
+ALARMS = "SELECT serial, kind, count, detail FROM platform.alarm WHERE closed_at IS NULL ORDER BY serial"
+
+
+def test_others_are_told_of_an_operator_who_sends_too_much(as_role):
+    def refuse(who, why, limit):
+        as_role("demo_web", REFUSED, who, Jsonb({"why": why, "limit": limit}))
+    for who, limit in (("olli", "to_device"), ("nobody", "by_operator"), ("SN-9", "by_operator")):
+        refuse(who, "one device", limit)
+    as_role("demo_web", REFUSED.replace("too_many_refused", "command"), "olli", Jsonb({"limit": "by_operator"}))
+    assert as_role("demo_web", ALARMS) == []
+    refuse("olli", "first", "by_operator")
+    refuse("mia", "third", "by_operator")
+    refuse("olli", "second", "by_operator")
+    asks = ". Is it a script, or somebody else with the password?"
+    assert as_role("demo_web", ALARMS) == [("*mia", "operator_limit", 1, "third" + asks),
+                                           ("*olli", "operator_limit", 2, "second" + asks)]
+    as_role("demo_web", "UPDATE platform.alarm SET closed_at = now(), closed_by = 'mia'")
+    refuse("olli", "again", "by_operator")
+    assert as_role("demo_web", ALARMS) == [("*olli", "operator_limit", 1, "again" + asks)]
+
+
+def test_whose_limit_it_was_is_said_for_each_kind(as_role, fleet):
+    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 2 WHERE by_operator IS NOT NULL")
+    for sql, *args in ((SEND, "SN-9", PING, "olli", 3), (SEND, "SN-9", OFF, "olli", 3), (ROLLOUT, "1.1.0", False, "mia", "mia"),
+                       (RESTART_OF, "F-3", "mia")):
+        with pytest.raises(TOO_MANY) as e:
+            for n in range(3):
+                as_role("demo_web", sql, *(f"F-{n + 1}" if a == "F-3" else a for a in args))
+        assert e.value.diag.constraint_name == "by_operator", sql
+    as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 100 WHERE by_operator IS NOT NULL")
+    with pytest.raises(TOO_MANY) as e:
+        as_role("demo_web", SEND, "SN-9", PING, "olli", 11)
+    assert e.value.diag.constraint_name == "to_device"
 
 
 @pytest.fixture
@@ -466,7 +617,9 @@ def web():
 
 @pytest.mark.parametrize("most, one_more", [
     ((SEND, ("SN-9", PING, "olli", 10)), (SEND, ("SN-9", PING, "olli", 1))),
-    ((CHANGE, ("SN-9", "telemetry", 0, "olli", 15)), (CHANGE, ("SN-9", "telemetry", 20, "olli", 1)))])
+    ((CHANGE, ("SN-9", "telemetry", 0, "olli", 15)), (CHANGE, ("SN-9", "telemetry", 20, "olli", 1))),
+    ((EACH.replace("'F-' || 1 + n %% 40", "'SN-9'"), ('{"a": 1}', "olli", 1, 60)),
+     (CHANGE, ("SN-9", "telemetry", 20, "olli", 1)))])
 def test_two_at_the_same_moment_dont_both_get_the_last_place(web, most, one_more):
     a, b = web(), web()
     a.execute(*most)

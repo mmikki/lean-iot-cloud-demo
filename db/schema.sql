@@ -112,11 +112,14 @@ CREATE TABLE platform.request (
     requested_at timestamptz NOT NULL DEFAULT now(),
     state        text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'done', 'failed')),
     result       text,
-    finished_at  timestamptz
+    finished_at  timestamptz,
+    counts       boolean NOT NULL DEFAULT false     -- against the limits on changes, which decide it: check_changes(), below
 );
 CREATE INDEX request_waiting ON platform.request (id) WHERE state = 'waiting';
-CREATE INDEX request_for_domain ON platform.request (serial, (args->>'domain'), requested_at)       -- for the limit, below
-    WHERE kind IN ('configure', 'resolve');
+-- For the limits. Only what counts, so that whoever asks for the same again and again doesn't slow down all others.
+CREATE INDEX request_for_domain ON platform.request (serial, (args->>'domain'), requested_at) WHERE counts;
+CREATE INDEX request_of_operator ON platform.request (requested_by, requested_at)
+    WHERE counts AND state <> 'failed' AND args->'content' IS DISTINCT FROM '{}';
 
 -- The same for many devices, at a pace (demo/batches.py).
 CREATE TABLE platform.batch (
@@ -416,8 +419,8 @@ INSERT INTO platform.sending_limit VALUES
     ('restart', 3, '3 hours', 20, '1 hour'),
     ('update',  3, '18 hours', NULL, NULL),         -- one device's part of a rollout
     ('rollout', NULL, NULL, 3, '1 hour');
-INSERT INTO platform.sending_limit (what, to_device, then_every) VALUES
-    ('change',  15, '10 minutes');                  -- of one configuration domain
+INSERT INTO platform.sending_limit (what, to_device, then_every, by_operator, operator_in) VALUES
+    ('change',  15, '10 minutes', 60, '10 minutes');    -- to a device: of one configuration domain
 
 -- The command that takes a device to its safe state, exactly. Another product has another.
 CREATE FUNCTION platform.kind_of(body jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -456,6 +459,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'post
 DECLARE
     asked text;
     most  platform.sending_limit;
+    whose text := 'by_operator';
     why   text;
 BEGIN
     IF TG_TABLE_NAME = 'command' THEN
@@ -476,9 +480,10 @@ BEGIN
                       NEW.created_by, most.by_operator, asked, ltrim(most.operator_in::text, '@ '));
     ELSIF asked <> 'rollout' THEN
         why := platform.too_many_for(NEW.serial, asked);
+        whose := 'to_device';
     END IF;
     IF why IS NOT NULL THEN
-        RAISE EXCEPTION '%', why;       -- raise_exception, which nothing else here raises
+        RAISE EXCEPTION '%', why USING CONSTRAINT = whose;      -- raise_exception, which nothing else here raises
     END IF;
     RETURN NEW;
 END $$;
@@ -492,41 +497,65 @@ CREATE TRIGGER sending BEFORE INSERT ON platform.maintenance_order
 
 -- Each change of its configuration wears a device's flash. A device takes 20 of a domain at once, and then one each 10 minutes
 -- (the client, since its release 0.11.0). It drops one too many and doesn't say so to whoever asked for it: we do, before.
+-- And one operator changes only so many domains, of all devices together. What the worker couldn't do doesn't count, nor does
+-- the same content asked for twice.
 
 -- When the next one may be asked for, by the same rule: `to_device` at once, and one more after each `then_every`. NULL: at
--- any time. What the worker couldn't do doesn't count, nor does the same content asked for twice. A week is long enough to
--- look back: only who used up every one of 1,000 changes would gain by it.
+-- any time. A week is long enough to look back: only who used up every one of 1,000 changes would gain by it.
 CREATE FUNCTION platform.next_change(serial platform.serial, domain text) RETURNS timestamptz
 LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
-    WITH asked AS (
-        SELECT r.requested_at AS at, r.id, r.kind, r.args->'content' AS content, lag(r.kind) OVER one AS kind_before,
-               lag(r.args->'content') OVER one AS content_before
-        FROM platform.request r WHERE r.serial = $1 AND r.kind IN ('configure', 'resolve') AND r.args->>'domain' = $2
-            AND r.state <> 'failed' AND r.requested_at > clock_timestamp() - interval '7 days'
-        WINDOW one AS (ORDER BY r.requested_at, r.id)
-    ), counted AS (
-        SELECT at, count(*) OVER (ORDER BY at DESC, id DESC) AS so_many_since FROM asked
-        WHERE (kind, kind_before) IS DISTINCT FROM ('configure', 'configure') OR content IS DISTINCT FROM content_before
+    WITH counted AS (
+        SELECT r.requested_at AS at, count(*) OVER (ORDER BY r.requested_at DESC, r.id DESC) AS so_many_since
+        FROM platform.request r WHERE r.serial = $1 AND r.args->>'domain' = $2 AND r.counts AND r.state <> 'failed'
+            AND r.requested_at > clock_timestamp() - interval '7 days'
     )
     SELECT max(c.at + (c.so_many_since - l.to_device + 1) * l.then_every)
     FROM counted c, platform.sending_limit l WHERE l.what = 'change'
 $$;
+-- When this operator may ask for the next one, for whichever device: `by_operator` within `operator_in`. NULL: at any time,
+-- also if there is no number.
+CREATE FUNCTION platform.next_change_by(operator text) RETURNS timestamptz
+LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+    SELECT r.requested_at + l.operator_in FROM platform.sending_limit l, platform.request r
+    WHERE l.what = 'change' AND r.requested_by = $1 AND r.counts AND r.state <> 'failed'
+        AND r.args->'content' IS DISTINCT FROM '{}' AND r.requested_at > clock_timestamp() - l.operator_in
+    ORDER BY r.requested_at DESC, r.id DESC
+    OFFSET (SELECT o.by_operator - 1 FROM platform.sending_limit o WHERE o.what = 'change') LIMIT 1
+$$;
 CREATE FUNCTION platform.check_changes() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres_verbose' SET timezone = 'UTC' AS $$
 DECLARE
-    most   platform.sending_limit;
-    may_at timestamptz;
+    most        platform.sending_limit;
+    before      record;
+    of_device   timestamptz;
+    of_operator timestamptz;
+    may_at      timestamptz;
+    why         text;
 BEGIN
     PERFORM platform.one_by_one();
     NEW.requested_at := clock_timestamp();
     SELECT * INTO STRICT most FROM platform.sending_limit l WHERE l.what = 'change';
-    may_at := platform.next_change(NEW.serial, NEW.args->>'domain');
-    -- The empty map is off, or the built-in values. The device always takes it, and nobody may use up the way to it.
-    IF may_at > NEW.requested_at AND NEW.args->'content' IS DISTINCT FROM '{}' THEN
-        RAISE EXCEPTION 'Too many: % gets at most % changes of "%" at once, and then one each %. Wait % min, until % UTC',
-            NEW.serial, most.to_device, NEW.args->>'domain', ltrim(most.then_every::text, '@ '),
-            ceil(extract(epoch FROM may_at - NEW.requested_at) / 60)::integer,
-            to_char(may_at + interval '59.999999 s', 'HH24:MI');
+    SELECT r.kind, r.args->'content' AS content INTO before FROM platform.request r
+        WHERE r.serial = NEW.serial AND r.args->>'domain' = NEW.args->>'domain' AND r.counts AND r.state <> 'failed'
+        ORDER BY r.requested_at DESC, r.id DESC LIMIT 1;
+    NEW.counts := (NEW.kind, before.kind) IS DISTINCT FROM ('configure', 'configure')
+        OR NEW.args->'content' IS DISTINCT FROM before.content;
+    -- The empty map is off, or the built-in values. The device always takes it, and nobody may use up the way to it. It
+    -- counts for the device, whose flash it wears, and not for the operator, who may hold every device anyway.
+    IF NEW.args->'content' IS NOT DISTINCT FROM '{}' THEN
+        RETURN NEW;
+    END IF;
+    of_device := platform.next_change(NEW.serial, NEW.args->>'domain');
+    of_operator := platform.next_change_by(NEW.requested_by);
+    may_at := greatest(of_device, of_operator);         -- whoever waits until then may, by both
+    IF may_at > NEW.requested_at THEN
+        why := CASE WHEN of_operator = may_at THEN
+            format('%s may send at most %s changes in %s', NEW.requested_by, most.by_operator, ltrim(most.operator_in::text, '@ '))
+            ELSE format('%s gets at most %s changes of "%s" at once, and then one each %s',
+                        NEW.serial, most.to_device, NEW.args->>'domain', ltrim(most.then_every::text, '@ ')) END;
+        RAISE EXCEPTION 'Too many: %. Wait % min, until % UTC', why,
+            ceil(extract(epoch FROM may_at - NEW.requested_at) / 60)::integer, to_char(may_at + interval '59.999999 s', 'HH24:MI')
+            USING CONSTRAINT = CASE WHEN of_operator = may_at THEN 'by_operator' ELSE 'to_device' END;
     END IF;
     RETURN NEW;
 END $$;
@@ -558,6 +587,22 @@ CREATE TABLE platform.audit (               -- added to, never changed: see the 
 );
 
 CREATE INDEX audit_serial ON platform.audit (serial, id);
+
+-- An operator who wants to send more than one may: a script with a fault, or somebody else with the password. Others must see it.
+-- An alarm for each operator: no device's serial number begins with `*`. By the database, as the web part may make none.
+CREATE FUNCTION platform.tell_of_operator() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    INSERT INTO platform.alarm AS a (serial, kind, detail)
+    SELECT '*' || o.name, 'operator_limit', left(NEW.detail->>'why', 400) || '. Is it a script, or somebody else with the password?'
+    FROM platform.operator o WHERE o.name = NEW.actor
+    ON CONFLICT (serial, kind) WHERE closed_at IS NULL
+    DO UPDATE SET count = a.count + 1, last_at = now(), detail = excluded.detail;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER tell_of_operator AFTER INSERT ON platform.audit
+    FOR EACH ROW WHEN (NEW.action = 'too_many_refused' AND NEW.detail->>'limit' = 'by_operator')
+    EXECUTE FUNCTION platform.tell_of_operator();
 
 CREATE TABLE platform.presence (            -- connections and takeovers, for the alarms; kept a day
     serial platform.serial NOT NULL,

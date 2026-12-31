@@ -100,6 +100,16 @@ def main() -> None:
         expect(releaser.locator("tr", has_text="MODEL-0001").last).to_contain_text("Tells nothing")
         releaser.wait_for_timeout(500)
         releaser.screenshot(path=SHOTS / "devices.png")
+        # An alarm about an operator, not a device: one that the test made up.
+        alarm = {"id": 1, "serial": "*olli", "kind": "operator_limit", "detail": "Too many", "count": 2, "closed_by": None,
+                 "opened_at": "2026-12-31T12:00:00Z", "last_at": "2026-12-31T12:00:00Z", "closed_at": None}
+        releaser.route("**/api/v1/alarms", lambda route: route.fulfill(json=[alarm, alarm | {"serial": "*", "kind": "quiet"},
+                                                                            alarm | {"serial": "SN-1", "kind": "clone"}]))
+        alarms = releaser.locator("section", has=releaser.get_by_role("heading", name="Open alarms"))
+        expect(alarms.locator("tr", has_text="operator limit")).to_contain_text("Operator olli", timeout=10000)
+        expect(alarms.locator("tr", has_text="quiet")).to_contain_text("Many devices")
+        expect(alarms.get_by_role("link")).to_have_text(["SN-1"])       # only a device has a page
+        releaser.unroute("**/api/v1/alarms")
         # The site: a genuine board waits at its door, and the releaser lets it in.
         releaser.get_by_role("link", name="Sites").click()
         site = releaser.locator("[data-site=site-1]")

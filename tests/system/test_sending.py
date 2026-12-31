@@ -2,35 +2,11 @@
 experiments/test_schema.py."""
 
 import queue
-import secrets
 import time
 
-import pytest
-from conftest import MADE, Api, until
+from conftest import until
 
 PING = {"do": "ping"}
-
-
-@pytest.fixture
-def hasty(cloud):
-    """An operator of this test's own, as each has its own limits."""
-    name = f"hasty-{secrets.token_hex(4)}"
-    cloud.db.execute("INSERT INTO platform.operator SELECT %s, password_hash, true, false, true FROM platform.operator "
-                     "WHERE name = 'operator'", (name,))
-    MADE["operators"][name] = MADE["operators"]["operator"]
-    api = Api(name)
-    api.name = name
-    return api
-
-
-@pytest.fixture
-def absent(cloud):
-    """Devices that were never connected."""
-    def make(name, n):
-        cloud.db.execute("INSERT INTO platform.device (serial, expected) SELECT %s || '-' || n, true "
-                         "FROM generate_series(1, %s) n", (name, n))
-        return [f"{name}-{i}" for i in range(1, n + 1)]
-    return make
 
 
 def send(who, serial, body):
@@ -39,8 +15,8 @@ def send(who, serial, body):
 
 
 def refusals(cloud, name):
-    return cloud.db.execute("SELECT serial, detail->>'why' FROM platform.audit WHERE actor = %s AND action = 'too_many_refused'",
-                            (name,)).fetchall()
+    return cloud.db.execute("SELECT serial, detail->>'why' FROM platform.audit WHERE actor = %s AND action = 'too_many_refused' "
+                            "ORDER BY id", (name,)).fetchall()
 
 
 def test_one_device_gets_so_many_commands_and_is_still_made_safe(cloud, hasty, absent):
@@ -56,19 +32,26 @@ def test_one_device_gets_so_many_commands_and_is_still_made_safe(cloud, hasty, a
     # Who tries again and again doesn't fill the audit.
     assert {send(hasty, serial, PING)[0] for _ in range(5)} == {429}
     assert refusals(cloud, hasty.name) == [(serial, why)]
+    assert not cloud.alarms(f"*{hasty.name}")       # it was the device's limit
 
 
 def test_one_operator_sends_so_many_to_all_devices(cloud, hasty, absent):
-    """CMD-3. The others still can."""
+    """CMD-3, CMD-5. The others still can, and see it."""
     *six, seventh = absent("T-SEND-B", 7)
     # All but the last not by the API: each would be a line in the audit, whose newest 200 other tests read.
     cloud.db.execute("INSERT INTO platform.command (serial, body, created_by, expires_at) SELECT s, '{\"do\": \"ping\"}', %s, "
                      "now() + interval '1 minute' FROM unnest(%s::text[]) s, generate_series(1, 10) n "
                      "WHERE (s, n) <> (%s, 10)", (hasty.name, six, six[0]))
+    status, first = send(hasty, six[1], PING)
+    assert status == 429 and f"{six[1]} gets at most 10" in first
     assert send(hasty, six[0], PING)[0] == 202
     status, why = send(hasty, seventh, PING)
     assert status == 429 and f"{hasty.name} may send at most 60" in why
     assert send(cloud.operator, seventh, PING)[0] == 202
+    # Both within a minute: what a device's limit refused hides nothing from the others.
+    assert refusals(cloud, hasty.name) == [(six[1], first), (seventh, why)]
+    told = cloud.alarms(f"*{hasty.name}")["operator_limit"]
+    assert told["detail"].startswith(why) and told["count"] == 1
 
 
 def test_one_device_is_restarted_only_so_often(cloud, hasty, absent):

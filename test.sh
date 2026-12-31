@@ -169,6 +169,16 @@ start old_message_away py tests/system/old_message.py -m away; finish
 podman start ${p}_emqx_1 >/dev/null
 start old_message py tests/system/old_message.py -m back; finish
 podman stop -t 5 ${p}_db_1 >/dev/null
+# The model device comes back while the broker refuses every subscription. It must ask again: database_restarted sends it a command.
+model_refused() {
+    since=$(date +%s); podman exec ${p}_emqx_1 emqx ctl clients kick d:MODEL-0001 || return 1
+    for try in $(seq 40); do
+        if podman logs --since $since ${p}_model_1 2>&1 | grep "refuses its subscription"; then return; fi
+        sleep 0.5
+    done
+    echo "its subscription wasn't refused"; return 1
+}
+start model_refused model_refused; finish
 start database_stopped py tests/system/database_stopped.py; finish
 podman start ${p}_db_1 >/dev/null
 start database_restarted py tests/system/restart.py -m after; finish

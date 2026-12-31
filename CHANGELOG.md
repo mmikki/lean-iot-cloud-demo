@@ -24,6 +24,10 @@ is listed under "Unreleased", and so is each move to a new release of
   choose the devices of `GET /devices`. **An existing installation must be made anew,** as it has neither the new tables nor
   the gateways' CA: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - `DEMO_NET` is now shared by two networks, the cloud's and the site's: each has half of its addresses.
+- A change of a device's configuration is refused while the device's own new content is still on its way to the cloud. Before, the
+  answer was `done`, and a moment later somebody had to decide all the same. Nothing of the device's was overwritten.
+- `MODEL-0001` no longer stays connected and deaf if it connects while the database is away. The broker refuses its subscription
+  then, and now it asks again.
 - The devices run the client's release 0.9.0. Since 0.8.0, a device that was
   held while it was away keeps its last messages, and sends them after its
   release. What is new in 0.9.0 is for a site behind one gateway. For an existing

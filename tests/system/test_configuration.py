@@ -1,6 +1,8 @@
 """The reconciled model, end to end, with a device that takes local edits (CFG).
 The model's own 368 scenarios are run by experiments/poc.sh."""
 
+import time
+
 from conftest import until
 
 OURS, THEIRS = {"enabled": True, "interval_s": 5}, {"enabled": True, "interval_s": 30}
@@ -47,8 +49,26 @@ def test_a_decision_about_something_older_is_refused(cloud, device):
     until(lambda: cloud.domain(d.serial)["reported"] != looked_at)
     state, why = resolve(cloud, d.serial, "revert", looked_at)
     assert state == "failed" and "Look again" in why
+    until(lambda: cloud.domain(d.serial)["status"] == "drifted")        # its content has come
     state, why = cloud.operator.ask("PUT", f"/devices/{d.serial}/config/telemetry", {"schema": 1, "content": OURS})
     assert state == "failed" and "decide" in why
+
+
+def test_no_change_is_taken_while_a_technicians_is_on_its_way(cloud, device):
+    """The device says that it has something new, and what it is comes a moment later. A change in between was answered with
+    `done`, and then somebody had to decide all the same. Found by the test above, which was once fast enough."""
+    d = ready(cloud, device, "T-CFG-6")
+    new = {"enabled": True, "interval_s": 1000 + int(time.time()) % 2000}       # the cloud fetches only what no device had before
+    publish, kept = d.publish, []
+    d.publish = lambda rest, *more: kept.append((rest, *more)) if rest == "cfg/content" else publish(rest, *more)
+    assert d.edit("telemetry", new) == "ok"
+    until(lambda: cloud.domain(d.serial)["status"] == "fetching" and kept)
+    state, why = cloud.configure(d.serial, {"enabled": True, "interval_s": 9})
+    assert state == "failed" and "on its way" in why
+    d.publish = publish
+    publish(*kept[0])
+    seen = until(lambda: (c := cloud.domain(d.serial))["status"] == "drifted" and c)
+    assert (seen["content"], seen["desired"]) == (new, OURS) and d.content("telemetry") == new
 
 
 def test_both_changed_it_is_a_conflict_and_is_replaced(cloud, device):

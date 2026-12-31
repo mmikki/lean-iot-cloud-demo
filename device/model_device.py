@@ -28,6 +28,7 @@ from recon import LicensingServer, licence_verifier
 
 EDIT = Path("/tmp/edit")
 log = logging.getLogger("model")
+AGAIN_S = 2         # after a refused subscription
 
 # The model knows no such domain. A test gives it one, to be a device that could report its health.
 recon.schema("health", 1, {"interval_s": (int, False)})
@@ -50,13 +51,14 @@ class ModelDevice:
         self.connections: queue.Queue[int] = queue.Queue()
         self.ends: queue.Queue[int] = queue.Queue()
         self.reply_to_commands = True
+        self.connection = 0                 # its number, so that a late try isn't for the next one
         self.checked = None                 # the last answer to a check
         self.on_answer = lambda word: None
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, serial, protocol=mqtt.MQTTv5)
         c.tls_set_context(tls)
         c.reconnect_delay_set(1, 30)
         c.on_connect, c.on_message = self._connected, self._message
-        c.on_subscribe = lambda *_: self._begin()
+        c.on_subscribe = self._subscribed
         c.on_disconnect = lambda _c, _u, _f, rc, _p: self._gone(rc.value)
         self.address = host, port
 
@@ -70,11 +72,26 @@ class ModelDevice:
         with self.lock:
             self.core.disconnect()
 
-    def _connected(self, client, _userdata, _flags, reason, _properties) -> None:
+    def _connected(self, _client, _userdata, _flags, reason, _properties) -> None:
         self.connections.put(reason.value)
         log.info("connected: %s", reason)
+        self.connection += 1
         if not reason.is_failure:
-            client.subscribe(f"c2d/{self.serial}/#", 1)
+            self._subscribe(self.connection)
+
+    def _subscribe(self, connection: int) -> None:
+        if connection == self.connection and self.mqtt.is_connected():
+            self.mqtt.subscribe(f"c2d/{self.serial}/#", 1)
+
+    def _subscribed(self, _client, _userdata, _mid, reasons, _properties) -> None:
+        """The broker refuses it while the database is away, as it can't read its rules. The connection goes on, so without
+        asking again the device would hear nothing until its next one."""
+        if not any(r.is_failure for r in reasons):
+            return self._begin()
+        log.warning("the broker refuses its subscription: %s", reasons[0])
+        again = threading.Timer(AGAIN_S, self._subscribe, (self.connection,))
+        again.daemon = True
+        again.start()
 
     def _gone(self, reason: int) -> None:
         self.ends.put(reason)

@@ -4,7 +4,7 @@ import contextlib
 import queue
 
 import paho.mqtt.client as mqtt
-from conftest import signed, until
+from conftest import CA, signed, until
 from factory import GATEWAY, GATEWAY_NAME
 
 HOST = "broker.site.internal"
@@ -33,7 +33,7 @@ class AtSite:
         self.serial, self.answers, self.heard = serial, queue.Queue(), queue.Queue()
         self.connections, self.ends = queue.Queue(), queue.Queue()
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, serial, protocol=mqtt.MQTTv5)
-        tls = signed(serial, trusts="gateways")
+        tls = signed(serial, trusts=CA / "gateways.pem")
         tls.check_hostname = False      # as the board does it: by a name that isn't the address's
         c.tls_set_context(tls)
         c.reconnect_delay_set(1, 1)

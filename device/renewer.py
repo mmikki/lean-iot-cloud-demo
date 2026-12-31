@@ -8,6 +8,9 @@ the broker's key can pose as the cloud until the certificate expires: 30 days he
     renewer.py once     looks now
     renewer.py now      renews both now: after a theft, ./demo.sh renew
 
+It also tells the two whom to trust, each other's CA, in ca.pem beside the certificate. After ./demo.sh switch-ca it finds the
+platform's second CA here in place of the first (factory.py), and makes both anew by itself.
+
 This holds the platform's CA key, and whoever has that can be the broker or the worker. So its container has no network, no
 rights, and nothing else to read. The worker sees whether the broker serves the new certificate (demo/certificates.py)."""
 
@@ -34,8 +37,11 @@ log = logging.getLogger("renewer")
 
 
 def authority():
-    return (ser.load_pem_private_key((ROOT / "ca/platform.key").read_bytes(), None),
-            x509.load_pem_x509_certificate((ROOT / "ca/platform.pem").read_bytes()))
+    key = ser.load_pem_private_key((ROOT / "ca/platform.key").read_bytes(), None)
+    cert = x509.load_pem_x509_certificate((ROOT / "ca/platform.pem").read_bytes())
+    if key.public_key() != cert.public_key():       # in the middle of a switch
+        raise ValueError("the CA's key and its certificate don't belong together")
+    return key, cert
 
 
 def due(who: str, ca: x509.Certificate) -> str | None:
@@ -52,20 +58,31 @@ def due(who: str, ca: x509.Certificate) -> str | None:
 
 
 def renew(who: str, issuer) -> None:
-    """The key and its certificate in one file, which takes the old one's place in one step: nobody reads two that don't
-    belong together."""
-    name, server, group = FOR[who]
+    """The key and its certificate in one file: nobody reads two that don't belong together."""
+    name, server, _ = FOR[who]
     key = ec.generate_private_key(ec.SECP256R1())
     cert = certificate(name, key.public_key(), issuer, server=server, days=LIFE)
+    put(who, f"{who}.pem", cert.public_bytes(PEM) + key.private_bytes(PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+
+
+def trust(who: str, ca: x509.Certificate) -> None:
+    file, now = ROOT / who / "ca.pem", ca.public_bytes(PEM)
+    if not file.exists() or file.read_bytes() != now:
+        put(who, file.name, now)
+        log.warning("the %s trusts another CA from its next start", who)
+
+
+def put(who: str, name: str, content: bytes) -> None:
+    """In the old one's place in one step."""
     new = ROOT / who / f".new-{os.getpid()}"
     try:
         with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as f:
-            f.write(cert.public_bytes(PEM) + key.private_bytes(PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+            f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        os.chown(new, -1, group)        # allowed without any right, as the renewer is in it
+        os.chown(new, -1, FOR[who][2])        # allowed without any right, as the renewer is in it
         new.chmod(0o440)
-        new.rename(ROOT / who / f"{who}.pem")
+        new.rename(ROOT / who / name)
     finally:
         new.unlink(missing_ok=True)
 
@@ -76,6 +93,7 @@ def look(always: bool = False) -> bool:
     for who in FOR:
         try:
             issuer = authority()
+            trust(who, issuer[1])
             why = "asked for" if always else due(who, issuer[1])
             if why:
                 renew(who, issuer)

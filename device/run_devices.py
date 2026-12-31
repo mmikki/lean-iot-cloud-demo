@@ -81,7 +81,9 @@ def watch(home: Path, had: tuple[str, int], p: subprocess.Popen) -> None:
 def device(home: Path) -> None:
     serial = home.name
     command = ["iotc-ref", "--host", os.environ.get("BROKER_HOST", "emqx"), "--port", "8883",
-               "--ca", str(HOME / "platform-ca.der"), "--module", "/usr/lib/softhsm/libsofthsm2.so",
+               # Two, for the day when the first one's key is stolen.
+               "--ca", str(HOME / "platform-ca.der"), "--ca", str(HOME / "platform-ca-2.der"),
+               "--module", "/usr/lib/softhsm/libsofthsm2.so",
                "--token", serial, "--key", "idevid", "--pin-file", str(home / "pin"), "--state-dir", str(home / "state"),
                "--register", "--reg-ack-timeout", "2000", "--io", "sim", "--session-expiry", "3600", "--health",
                # Does the cloud still hear it? Twice a day. The monitor that would restart it isn't here.

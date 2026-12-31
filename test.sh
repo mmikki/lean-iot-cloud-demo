@@ -9,7 +9,7 @@ out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 7
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
 remove() {
-    { podman rm -f -t 0 ${p}_tests; ./demo.sh reset; podman volume rm ${p}_ca ${p}_setup-secrets; } >/dev/null 2>&1 || true
+    { podman rm -f -t 0 ${p}_tests; ./demo.sh reset; podman volume rm ${p}_ca ${p}_second-ca ${p}_setup-secrets; } >/dev/null 2>&1 || true
 }
 clean() { [ -n "${KEEP:-}" ] || remove; }
 trap clean EXIT; trap 'exit 1' INT TERM
@@ -35,7 +35,7 @@ podman network create --internal --disable-dns --subnet $DEMO_NET.0/25 --ip-rang
 podman network create --internal --disable-dns --subnet $DEMO_NET.128/25 --ip-range $DEMO_NET.192/26 ${p}_site >/dev/null
 podman run -d --init --name ${p}_tests --network ${p}_inside --network ${p}_site --add-host broker.site.internal:$DEMO_NET.139 \
     --add-host db:$DEMO_NET.10 --add-host emqx:$DEMO_NET.11 --add-host web:$DEMO_NET.12 -v "$PWD:/work:ro,z" -v "$PWD/$out/pinned:/pinned:ro,z" \
-    -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
+    -v "$PWD/$out/state:/state:z" -v ${p}_ca:/run/ca:ro -v ${p}_second-ca:/run/second-ca:ro -v ${p}_setup-secrets:/run/setup:ro -w /work \
     -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev sleep infinity >/dev/null
 ./demo.sh up > $out/up.log 2>&1 || { tail -20 $out/up.log; exit 1; }
 # A volume without a name would stay behind after ./demo.sh reset: compose.yaml must name each that an image asks for.
@@ -121,9 +121,10 @@ closed_off() {
     podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null
     [ "$(tr '\n' ' ' < $out/ca.log)" = "platform.key platform.pem " ] || { cat $out/ca.log; return 1; }
     for part in emqx worker web model devices boards db gateway site-broker site-program site-boards; do
-        ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-)?ca " || return 1
+        ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-|second-)?ca " || return 1
     done
-    echo "only the renewer has the platform CA's key"
+    ! podman inspect ${p}_renewer_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(second-)?ca " || return 1
+    echo "only the renewer has the platform CA's key, and nobody the second one's"
 }
 start closed_off closed_off
 # The site when a part of it is gone. Its broker has only what its program gives it again, from the last list.
@@ -164,6 +165,15 @@ P
     echo "from the site: its own broker, and nothing else"
 }
 start no_way_out no_way_out; finish
+# The platform CA's key is stolen. First a switch that stops after its first step, and then the whole. Not after the database
+# was stopped, as for old_message below: the devices would stay away for up to 10 minutes.
+switched() {
+    py tests/system/second_ca.py -m before || return 1
+    podman run --rm --network none -v ${p}_ca:/out/ca -v ${p}_second-ca:/out/second-ca:ro -v ${p}_platform-ca:/out/tls/ca -v ${p}_broker-tls:/out/tls/broker \
+        -v ${p}_worker-tls:/out/tls/worker localhost/lean-iot-cloud-demo-device:dev python3 /usr/local/lib/demo/factory.py switch-ca || return 1
+    ./demo.sh switch-ca && py tests/system/second_ca.py -m after
+}
+start switched switched; finish
 podman stop -t 1 ${p}_devices_1 >/dev/null
 start gone py tests/system/quiet.py -m away; finish
 podman start ${p}_devices_1 >/dev/null

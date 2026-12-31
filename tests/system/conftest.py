@@ -26,7 +26,7 @@ from factory import certificate  # noqa: E402
 from model_device import ModelDevice, tls_context  # noqa: E402
 
 MADE = json.loads(Path("/run/setup/setup.json").read_text())
-CA = Path("/run/ca")
+CA, SECOND_CA = Path("/run/ca"), Path("/run/second-ca")
 SPEC = yaml.safe_load((ROOT / "api/openapi.yaml").read_text())
 
 
@@ -175,19 +175,19 @@ def absent(cloud):
     return make
 
 
-def authority(ca):
-    return (ser.load_pem_private_key((CA / f"{ca}.key").read_bytes(), None),
-            x509.load_pem_x509_certificate((CA / f"{ca}.pem").read_bytes()))
+def authority(ca, where=CA):
+    return (ser.load_pem_private_key((where / f"{ca}.key").read_bytes(), None),
+            x509.load_pem_x509_certificate((where / f"{ca}.pem").read_bytes()))
 
 
-def signed(name, ca="manufacturer", trusts="platform"):
+def signed(name, ca="manufacturer", trusts=CA / "platform.pem", where=CA):
     """A certificate for any name, as whoever has that CA's key could make."""
-    issuer = authority(ca)
+    issuer = authority(ca, where)
     key = ec.generate_private_key(ec.SECP256R1())
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "c").write_bytes(certificate(name, key.public_key(), issuer).public_bytes(ser.Encoding.PEM))
         (Path(d) / "k").write_bytes(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
-        return tls_context(str(CA / f"{trusts}.pem"), f"{d}/c", f"{d}/k")
+        return tls_context(str(trusts), f"{d}/c", f"{d}/k")
 
 
 @pytest.fixture

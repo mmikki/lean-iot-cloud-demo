@@ -8,6 +8,7 @@
 #   ./demo.sh release 1.1.0 [--security-fix] [--broken]
 #                        sign new firmware and give it to the cloud
 #   ./demo.sh renew      new certificates for the broker and the worker, now: after a theft
+#   ./demo.sh switch-ca  go over to the platform's second CA, for good: after a theft of the first one's key
 #   ./demo.sh logs [part]
 #   ./demo.sh images     build every image again, such as after an update
 #   ./demo.sh down       stop; keys and data stay
@@ -59,6 +60,8 @@ waits() {
 passwords() {
     compose --profile once run --rm --no-deps -T setup python db/setup.py --operators 2>/dev/null
 }
+
+running() { compose exec -T "$1" true >/dev/null 2>&1; }
 
 # podman-compose leaves them, and with them the addresses they were made with.
 networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_site" "${project}_web" >/dev/null 2>&1 || true; }
@@ -116,8 +119,29 @@ renew)
     echo "The broker takes it within two minutes, and the devices stay connected. A stolen key is good until the old"
     echo "certificate expires: at most 30 days after it was made."
     ;;
+switch-ca)
+    compose --profile once run --rm --no-deps -T factory python3 /usr/local/lib/demo/factory.py switch-ca
+    renewer once
+    # Now, and not when the broker reads its files again: it ends every connection, also the thief's. podman-compose doesn't
+    # say when it fails, so look.
+    was=; ! running emqx || was=running
+    compose stop emqx worker >/dev/null
+    if running emqx || running worker; then
+        echo "NOT FINISHED: the broker or the worker didn't stop, and may still trust the first CA. Try again." >&2
+        exit 1
+    fi
+    [ -n "$was" ] || { echo "The demo wasn't running. After ./demo.sh up, nothing of the cloud's trusts the first CA."; exit 0; }
+    compose start emqx >/dev/null
+    waits "The broker" 90 compose exec -T emqx /opt/emqx/bin/emqx ctl status
+    compose start worker >/dev/null
+    waits "The worker" 30 running worker
+    echo "The broker and the worker have certificates of the second CA, and trust no other. The devices come back by"
+    echo "themselves, usually within a minute, and at the latest after about ten."
+    echo "BUT THEY STILL TRUST THE FIRST CA: whoever has its key can pose as the cloud to them until an update takes it"
+    echo "out of them, which this demo can't show yet: docs/production.md, section 1."
+    ;;
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down; networks ;;
 reset) compose --profile once down -v; networks ;;
-*) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

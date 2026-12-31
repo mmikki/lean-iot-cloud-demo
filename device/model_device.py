@@ -199,7 +199,7 @@ def tls_context(ca: str, cert: str, key: str) -> ssl.SSLContext:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     secret = Path(os.environ.get("SECRETS_DIR", "/run/secrets"))
-    tls = tls_context(secret / "platform-ca.pem", secret / "model.pem", secret / "model.key")
+    tls = tls_context(secret / "platform-cas.pem", secret / "model.pem", secret / "model.key")
     d = ModelDevice((secret / "serial").read_text(), tls)
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())

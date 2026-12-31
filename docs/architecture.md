@@ -34,7 +34,7 @@ flowchart LR
     U <--> DB
     U -- "reads" --> T
     O --> U
-    R["Renewer<br/>the platform CA's key"]
+    R["Renewer<br/>the key of the platform's CA in use"]
     R -. "new certificate" .-> B
     R -. "new certificate" .-> W
     W -- "end session, shut out" --> B
@@ -51,8 +51,8 @@ flowchart LR
 | **Worker** | Everything that talks to devices: stores what they send, then answers. Orders updates, a few devices first, and gives out the firmware by the piece | Serves web pages |
 | **Web** | The API and the pages. Writes requests to the database | Talks to the broker, or holds its credentials |
 | **PostgreSQL** | The one place where the state is kept | |
-| **Demo factory** | Runs once, makes the CAs and certificates | Runs again by itself |
-| **Renewer** | Gives the broker and the worker new certificates with new keys, every 20 days | Has a network, or the manufacturer's CA. It holds the platform CA's key: whoever has that can be the broker or the worker |
+| **Demo factory** | Runs once, makes the CAs and certificates. After a theft, `./demo.sh switch-ca` has it give the renewer the platform's second CA in place of the first | Goes back to the first CA |
+| **Renewer** | Gives the broker and the worker new certificates with new keys, every 20 days | Has a network, or the manufacturer's CA. It holds the key of the platform's CA that is in use: whoever has that can be the broker or the worker. It never sees the second one's before the switch |
 | **Maker** | Runs once, and for each release, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
 | **Publish** | Runs once for each release: checks the maker's signature with the public keys, and stores it | Changes a release, or anything else |
 | **Emulated boards** | The client's firmware on FreeRTOS, in QEMU, started by its boot loader | Has a real source of random numbers: QEMU's board has none, so it gets a seed at each start |
@@ -90,6 +90,7 @@ what that means for production.
 | A-20 | A gateway's word counts for the devices of its own site only, by our database, and gives nobody a right | A gateway that is broken into can then lie about its own site, and nothing else | Trusting the topic, as the broker lets a gateway publish anything below its name |
 | A-21 | The site's broker is Mosquitto, with its dynamic security plugin and no memory of its own. The site program gives it the rules after each start | It is small enough for a gateway, and the list stays the only word on who is let in | Rules that the broker keeps, which could differ from the list after a restart |
 | A-22 | The site has a network of its own, and its broker shares only a socket in a volume with the gateway | Nothing can be routed from the site to the cloud, whatever a program there does | One network, and rules in a firewall |
+| A-23 | A switch to the second CA is one file, written first, and all else follows from it. It restarts the broker and the worker | Whatever stops it, the next start goes on, and none goes back to the stolen CA. A renewal ends no connection, but here the thief's must end | Copying the second CA over the first, which `./demo.sh up` would undo |
 
 ## 3. A device's first connection
 

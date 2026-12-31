@@ -105,9 +105,11 @@ function page(title, parts, load) {
   again();
 }
 
+// Whom an alarm is about, if not a device: their serial numbers never begin so.
+const about = (a) => (a.kind === "operator_limit" ? `Operator ${a.serial.slice(1)}` : a.kind === "certificate" ? "The cloud itself" : "Many devices");
 function alarms(serial) {
   return part("Open alarms", (list) => table(["Device", "Alarm", "Detail", "Times", "Last", ""], list.map((a) => [
-    serial || a.serial === "*" ? a.serial.replace("*", a.kind === "certificate" ? "The cloud itself" : "Many devices") : el("a", { href: `#/device/${encodeURIComponent(a.serial)}` }, a.serial),
+    a.serial.startsWith("*") ? about(a) : serial ? a.serial : el("a", { href: `#/device/${encodeURIComponent(a.serial)}` }, a.serial),
     state("bad", a.kind.replaceAll("_", " ")), a.detail, a.count, when(a.last_at),
     el("button", { disabled: !session.can_operate, onclick: doing(async () => { await api("POST", `/alarms/${a.id}/close`); await refresh(); }) }, "Close"),
   ]), "None"));

@@ -4,6 +4,7 @@ with certificates signed by the demo factory's own CA."""
 
 import http.cookiejar
 import json
+import secrets
 import sys
 import tempfile
 import time
@@ -105,8 +106,8 @@ class Cloud:
     def released(self, serial):
         assert self.change(serial, "release") == ("done", None)
 
-    def configure(self, serial, content, domain="telemetry"):
-        return self.operator.ask("PUT", f"/devices/{serial}/config/{domain}", {"schema": 1, "content": content})
+    def configure(self, serial, content, domain="telemetry", by=None):
+        return (by or self.operator).ask("PUT", f"/devices/{serial}/config/{domain}", {"schema": 1, "content": content})
 
     def alarms(self, serial):
         return {a["kind"]: a for a in self.operator("GET", "/alarms?limit=200")[1] if a["serial"] == serial}
@@ -150,6 +151,28 @@ class Cloud:
 @pytest.fixture(scope="session")
 def cloud():
     return Cloud()
+
+
+@pytest.fixture
+def hasty(cloud):
+    """An operator of this test's own, as each has its own limits."""
+    name = f"hasty-{secrets.token_hex(4)}"
+    cloud.db.execute("INSERT INTO platform.operator SELECT %s, password_hash, true, false, true FROM platform.operator "
+                     "WHERE name = 'operator'", (name,))
+    MADE["operators"][name] = MADE["operators"]["operator"]
+    api = Api(name)
+    api.name = name
+    return api
+
+
+@pytest.fixture
+def absent(cloud):
+    """Devices that were never connected."""
+    def make(name, n):
+        cloud.db.execute("INSERT INTO platform.device (serial, expected) SELECT %s || '-' || n, true "
+                         "FROM generate_series(1, %s) n", (name, n))
+        return [f"{name}-{i}" for i in range(1, n + 1)]
+    return make
 
 
 def authority(ca):

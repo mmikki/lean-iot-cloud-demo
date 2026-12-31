@@ -45,11 +45,11 @@ def alarm(cloud, d):
     return cloud.alarms(d.serial).get("change_waits")
 
 
-def test_a_domain_is_changed_only_so_often_and_is_still_switched_off(cloud, ready):
+def test_a_domain_is_changed_only_so_often_and_is_still_switched_off(cloud, ready, hasty):
     """CFG-4. The operator is told until when to wait, and nothing is sent."""
     d = ready("T-CHANGE-A")
     for n in range(15):
-        assert cloud.configure(d.serial, telemetry(100 + n)) == ("done", None)
+        assert cloud.configure(d.serial, telemetry(100 + n), by=hasty) == ("done", None)
     until(lambda: d.content("telemetry") == telemetry(114))
     status, why = cloud.operator("PUT", f"/devices/{d.serial}/config/telemetry", {"schema": 1, "content": telemetry(200)})
     assert status == 429 and f"{d.serial} gets at most 15 changes" in why["error"] and "Wait 10 min, until " in why["error"]
@@ -59,11 +59,31 @@ def test_a_domain_is_changed_only_so_often_and_is_still_switched_off(cloud, read
     until(lambda: d.content("telemetry") == {} and cloud.domain(d.serial)["status"] == "ok")
 
 
-def test_a_decision_is_a_change_too(cloud, ready):
+def test_one_operator_changes_so_many_domains_of_all_devices(cloud, ready, hasty, absent):
+    """CFG-4, CMD-5. The others see it, and still can. Switching off is always taken."""
+    d = ready("T-CHANGE-D")
+    # All but the last not by the API, and done already: the worker has nothing to do for them.
+    cloud.db.execute("INSERT INTO platform.request (kind, serial, args, requested_by, state) SELECT 'configure', s, "
+                     "'{\"domain\": \"telemetry\", \"content\": {\"interval_s\": 9}}', %s, 'done' FROM unnest(%s::text[]) s",
+                     (hasty.name, absent("T-CHANGE-MANY", 59)))
+    assert cloud.configure(d.serial, telemetry(30), by=hasty) == ("done", None)
+    until(lambda: d.content("telemetry") == telemetry(30))
+    status, why = hasty("PUT", f"/devices/{d.serial}/config/telemetry", {"schema": 1, "content": telemetry(40)})
+    assert status == 429 and f"{hasty.name} may send at most 60 changes in 10 mins. Wait 10 min, until " in why["error"]
+    told = cloud.alarms(f"*{hasty.name}")["operator_limit"]
+    assert told["detail"] == why["error"] + ". Is it a script, or somebody else with the password?"
+    assert cloud.domain(d.serial)["desired"] == telemetry(30)
+    assert cloud.configure(d.serial, {}, by=hasty) == ("done", None)
+    until(lambda: d.content("telemetry") == {} and cloud.domain(d.serial)["status"] == "ok")
+    assert cloud.configure(d.serial, telemetry(40)) == ("done", None)
+    until(lambda: d.content("telemetry") == telemetry(40))
+
+
+def test_a_decision_is_a_change_too(cloud, ready, hasty):
     """CFG-4"""
     d = ready("T-CHANGE-B")
     for n in range(15):
-        assert cloud.configure(d.serial, telemetry(100 + n)) == ("done", None)
+        assert cloud.configure(d.serial, telemetry(100 + n), by=hasty) == ("done", None)
     until(lambda: d.content("telemetry") == telemetry(114) and cloud.domain(d.serial)["status"] == "ok")
     d.edit("telemetry", telemetry(7))
     seen = until(lambda: (c := cloud.domain(d.serial))["status"] == "drifted" and c["content"] and c)

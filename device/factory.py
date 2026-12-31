@@ -3,24 +3,29 @@ certificate and password of this installation. FOR DEMONSTRATION ONLY: a
 real manufacturer's CA key is never on a computer like this one, and a real
 device makes its key in its secure element.
 
+    factory.py            what is missing, at each ./demo.sh up
+    factory.py switch-ca  the platform's second CA in place of its first: ./demo.sh switch-ca
+
 Each directory under /out is a volume of its own, for one part alone:
-  ca       all three CAs' keys, for the tests' extra devices; nothing else mounts it
+  ca       three CAs' keys, for the tests' extra devices; nothing else mounts it
+  second-ca  the platform's second CA with its key, for the day when the first one's is stolen. Nothing else mounts it; a
+           real one is far from the first, and offline
   db       PostgreSQL's administrator's password
   setup    what db/setup.py needs: all database passwords, the operators', the devices' names
-  emqx     the CAs, the broker's database password, the worker's API key
-  worker   the platform's CA, its passwords
-  tls      a volume in each: ca, the platform CA's key, for the renewer alone; broker and worker, their certificates with
-           their keys, which the renewer makes (renewer.py)
+  emqx     the devices' CAs, the broker's database password, the worker's API key
+  worker   its passwords
+  tls      a volume in each: ca, the key of the platform's CA that is in use, for the renewer alone; broker and worker, their
+           certificates with their keys and the CA that they trust, which the renewer makes (renewer.py)
   web      its database password
-  devices  each device's token, and the platform's CA
+  devices  each device's token, and the platform's two CAs, as all devices of the cloud's have
   model    the model device's key and certificate (model_device.py)
   publisher  its database password (demo/publish.py)
-  boards   each emulated board's token, and the platform's CA (run_boards.py)
+  boards   each emulated board's token, and the platform's CAs (run_boards.py)
 And for the site (docs/site.md):
-  gateway      its token, its forwarder's settings and password, and the platform's CA (run_devices.py)
+  gateway      its token, its forwarder's settings and password, and the platform's CAs (run_devices.py)
   site-broker  the gateway's certificate with its key, the manufacturer's CA, and the rules it starts with
   site-program its name and password at the site's broker (site_program.py)
-  site-boards  as boards, with the gateways' CA in place of the platform's
+  site-boards  as boards, with the gateways' CA in place of the platform's. It has no second one (docs/production.md)
   site-list, site-socket, site-state  empty, each for the one who writes there
 """
 
@@ -46,7 +51,7 @@ MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
          "boards": 10007, "publisher": 10008, "gateway": 10010, "site-broker": 10011, "site-program": 10012,
-         "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012, "ca": 0}
+         "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012, "ca": 0, "second-ca": 0}
 PEM = ser.Encoding.PEM
 # The firmware's network stack looks up no name without a dot, so the broker has one with.
 SERVER_NAMES = ("emqx", "emqx.internal")
@@ -153,12 +158,11 @@ def board(directory: Path, serial: str, issuer) -> None:
         (area.TOKEN_CERT, area.token_object(label, cert.public_bytes(ser.Encoding.DER)))]))
 
 
-def site(manufacturer, gateways, platform_ca: bytes) -> None:
+def site(manufacturer, gateways) -> None:
     """The gateway, and what its site's broker and program need. The two that come to that broker by its socket have names
     that no serial number has, and nobody can guess: a device is named by its certificate there, and gets what its name has."""
     key = ec.generate_private_key(ec.SECP256R1())
     cert = device(OUT / "gateway", GATEWAY, gateways, key, server=(GATEWAY_NAME,), client=True)
-    write(OUT / "gateway/platform-ca.der", platform_ca)
     write_pair(OUT / "site-broker", "gateway", key, cert)
     write(OUT / "site-broker/manufacturer-ca.pem", manufacturer[1].public_bytes(PEM))
 
@@ -194,11 +198,22 @@ def site(manufacturer, gateways, platform_ca: bytes) -> None:
     write(OUT / "site-boards/gateway-ca.der", gateways[1].public_bytes(ser.Encoding.DER))
 
 
+def switch_ca() -> None:
+    """The first step is the decision, and the rest follows from it: whatever stops this, the next start or another try goes
+    on. There is no way back to the first CA, whose key somebody else has."""
+    if not (OUT / "ca/done").exists() or not all((OUT / f"second-ca/platform.{f}").exists() for f in ("key", "pem")):
+        raise SystemExit("factory: this installation has no second CA. Nothing was changed")
+    write(OUT / "ca/switched", "")
+    for_the_renewer()
+    print("factory: the platform's second CA is in use")
+
+
 def for_the_renewer() -> None:
-    """Also for an installation from before there was one. Its old keys for the broker and the worker go: they would be good
-    for a year, and nobody uses them."""
+    """The CA that is in use. Also for an installation from before there was a renewer. Its old keys for the broker and the
+    worker go: they would be good for a year, and nobody uses them."""
+    in_use = OUT / ("second-ca" if (OUT / "ca/switched").exists() else "ca")
     for f in ("key", "pem"):
-        write(OUT / f"tls/ca/platform.{f}", (OUT / f"ca/platform.{f}").read_bytes())
+        write(OUT / f"tls/ca/platform.{f}", (in_use / f"platform.{f}").read_bytes())
         os.chown(OUT / f"tls/ca/platform.{f}", RENEWER, RENEWER)
         for who, where in (("broker", "emqx"), ("worker", "worker")):
             (OUT / where / f"{who}.{f}").unlink(missing_ok=True)
@@ -211,8 +226,8 @@ def for_the_renewer() -> None:
 
 def main() -> None:
     if (OUT / "ca/done").exists():
-        if not (OUT / "ca/gateways.key").exists():
-            raise SystemExit("factory: this installation is from before the site and its gateway. Its keys and data "
+        if not (OUT / "ca/gateways.key").exists() or not (OUT / "second-ca/platform.key").exists():
+            raise SystemExit("factory: this installation is from before the site's gateway or the second CA. Its keys and data "
                              "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
         if RENEWED:
             for_the_renewer()
@@ -225,10 +240,12 @@ def main() -> None:
             shutil.rmtree(f) if f.is_dir() else f.unlink()
     # The gateways have a CA of their own: their site's devices trust it, so no other device can pass for a gateway.
     manufacturer, platform, gateways = (new_ca(f"Demo {of} CA") for of in ("manufacturer", "platform", "gateway"))
+    second = new_ca("Demo platform CA 2")
     maker, own, theirs = (c[1].public_bytes(PEM) for c in (manufacturer, platform, gateways))
     write_pair(OUT / "ca", "manufacturer", *manufacturer)
     write_pair(OUT / "ca", "platform", *platform)
     write_pair(OUT / "ca", "gateways", *gateways)
+    write_pair(OUT / "second-ca", "platform", *second)
 
     password = {who: secrets.token_urlsafe(24) for who in ("admin", "worker", "web", "emqx", "publisher")}
     api_secret = secrets.token_urlsafe(24)
@@ -239,14 +256,14 @@ def main() -> None:
         write_pair(OUT / "emqx", "broker", key, certificate("emqx", key.public_key(), platform, server=SERVER_NAMES, days=30))
         key = ec.generate_private_key(ec.SECP256R1())
         write_pair(OUT / "worker", "worker", key, certificate("worker", key.public_key(), platform, days=30))
+        write(OUT / "emqx/platform-ca.pem", own)
+        write(OUT / "worker/platform-ca.pem", own)
     write(OUT / "emqx/manufacturer-ca.pem", maker)
     write(OUT / "emqx/device-cas.pem", maker + theirs)
-    write(OUT / "emqx/platform-ca.pem", own)
     write(OUT / "emqx/db-password", password["emqx"])
     # The worker's key for EMQX's API: it may see, end and ban clients, no more.
     write(OUT / "emqx/api-key", f"worker:{api_secret}:administrator:connections,access_control\n")
 
-    write(OUT / "worker/platform-ca.pem", own)
     write(OUT / "worker/db-password", password["worker"])
     write(OUT / "worker/api-secret", api_secret)
     write(OUT / "web/db-password", password["web"])
@@ -258,7 +275,7 @@ def main() -> None:
         for name, right in (("operator", "can_operate"), ("releaser", "can_release"), ("maintainer", "can_maintain"))}
     key, model = ec.generate_private_key(ec.SECP256R1()), "MODEL-0001"
     write_pair(OUT / "model", "model", key, certificate(model, key.public_key(), manufacturer, days=3650))
-    write(OUT / "model/platform-ca.pem", own)
+    write(OUT / "model/platform-cas.pem", own + second[1].public_bytes(PEM))
     write(OUT / "model/serial", model)
     boards = [f"FW-{n:04}" for n in range(1, int(os.environ.get("DEMO_BOARDS", "3")) + 1)]
     everyone = [*serials, *boards, model, GATEWAY, *SITE_BOARDS, AT_ITS_DOOR]
@@ -268,9 +285,10 @@ def main() -> None:
         device(OUT / "devices", serial, manufacturer)
     for serial in boards:
         board(OUT / "boards", serial, manufacturer)
-    site(manufacturer, gateways, platform[1].public_bytes(ser.Encoding.DER))
-    for d in ("devices", "boards"):
-        write(OUT / d / "platform-ca.der", platform[1].public_bytes(ser.Encoding.DER))
+    site(manufacturer, gateways)
+    for d in ("devices", "boards", "gateway"):
+        for f, ca in (("platform-ca", platform), ("platform-ca-2", second)):
+            write(OUT / d / f"{f}.der", ca[1].public_bytes(ser.Encoding.DER))
 
     for d, uid in OWNER.items():
         for f in ((OUT / d), *(OUT / d).rglob("*")):
@@ -278,8 +296,14 @@ def main() -> None:
     if RENEWED:
         for_the_renewer()
     write(OUT / "ca/done", "")
-    print(f"factory: made three CAs, {len(everyone)} devices and new passwords")
+    print(f"factory: made four CAs, {len(everyone)} devices and new passwords")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    match sys.argv[1:]:
+        case []:
+            main()
+        case ["switch-ca"]:
+            switch_ca()
+        case _:
+            raise SystemExit("factory.py, or factory.py switch-ca")

@@ -23,6 +23,30 @@ each product, and this page lists the questions.
 | The web pages and roles | **Replace** with your own operations tools and sign-on |
 | The demo factory | **Never use.** Real device keys are made in the device or its secure element, and the CA's key is kept offline or in an HSM |
 | The renewer | **Replace** with your CA's own means, such as ACME, with the CA's key in an HSM. **Keep** the short life, the new key each time and the alarm |
+| The platform's second CA | **Keep** the two in every device from the start. The second one's key belongs in another HSM, or offline, at another place than the first and with other people |
+
+### When the platform CA's key is stolen
+
+Whoever has it can pose as the cloud to every device, and as the worker to the broker. New certificates don't help,
+as the devices take whatever that CA signs. Two steps do:
+
+1. **The cloud moves to the second CA,** which the devices trust already: `./demo.sh switch-ca`. The broker and the worker
+   start again with new certificates, and every connection ends, also the thief's. From then on neither accepts anything from the first CA.
+   There is no way back to it.
+2. **An update takes the first CA out of the devices,** and gives them a new spare. **Only this ends the danger for the devices, and the
+   demo can't show it yet.** The client's reference firmware reads its CAs from its settings, which a signed update doesn't change.
+
+For the second step, a product needs this from its first version on:
+
+- **The CAs are part of the signed image,** and nothing outside it can add another. Then the version in a device's
+  registration tells which CAs it trusts. Write them down for each release.
+- **The older version can't come back,** as it would bring the stolen CA back with it: `--security-fix`, in the demo's releases.
+- **The first step comes first,** on every node. A device without the first CA refuses a cloud that still uses it, and can't be reached any more.
+- **Look also for those that don't report the new version.** One that a false cloud holds is just absent. That cloud can delay the
+  update, but can't install one of its own, as the device checks the maker's signature.
+
+**The gateways' CA has no second one in the demo.** The boards at a site trust it alone. Whoever has its key can pose as the gateway to
+them, and as a gateway to the cloud.
 
 ## 2. Licences
 

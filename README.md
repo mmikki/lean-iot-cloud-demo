@@ -62,7 +62,9 @@ seed: a real device needs a real source. `MODEL-0001` is a small Python model of
 a device, because the client's reference application takes no local edits.
 
 The broker's certificate lives for 30 days, and is renewed by itself after 20. `./demo.sh renew`
-does it now, as after a theft: the devices stay connected.
+does it now, as after a theft: the devices stay connected. If the key of the CA behind it is stolen, `./demo.sh switch-ca`
+moves the cloud to a second CA, which the devices trust already. That is only half of the answer:
+[docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen).
 
 `./demo.sh down` stops everything. `./demo.sh reset` also deletes the demo's
 keys and data. `scripts/check.sh` runs the checks that CI runs, in an

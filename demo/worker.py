@@ -220,7 +220,7 @@ def main() -> None:
     # dependency, here the database, is stopped.
     while not stopping.is_set():
         try:
-            Worker(stopping, Certificates(OWN, SECRETS / "platform-ca.pem", BROKER)).run()
+            Worker(stopping, Certificates(OWN, OWN.with_name("ca.pem"), BROKER)).run()
         except psycopg.Error as e:
             if not database_away(e):
                 raise

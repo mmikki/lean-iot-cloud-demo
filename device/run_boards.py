@@ -21,7 +21,8 @@ import name_server
 from chip import Chip
 
 HOME, FIRMWARE = Path("/boards"), Path("/firmware")
-CA_FILE = os.environ.get("BROKER_CA", "platform-ca.der")
+# Two, for the day when the first one's key is stolen.
+CA_FILES = os.environ.get("BROKER_CAS", "platform-ca.der platform-ca-2.der").split()
 # At a site: the name that the gateway's certificate must have, as the site calls its broker otherwise.
 NAMED = os.environ.get("BROKER_CERTIFICATE_NAME")
 RUN = Path(area.__file__).with_name("qemu_run.py")
@@ -37,7 +38,7 @@ running: dict[str, subprocess.Popen] = {}
 def settings(home: Path) -> list[tuple[int, bytes | str | int]]:
     named = [(SERVER_NAME, NAMED)] if NAMED else []
     return [*named, (area.SEED, secrets.token_bytes(32)), (HOST, os.environ.get("BROKER_HOST", "emqx.internal")), (PORT, 8883),
-            (CA, (HOME / CA_FILE).read_bytes()), (TOKEN, home.name), (KEY, "idevid"),
+            *((CA, (HOME / f).read_bytes()) for f in CA_FILES), (TOKEN, home.name), (KEY, "idevid"),
             (PIN, (home / "pin").read_text()), (SESSION_EXPIRY, 3600), (MODEL, "demo-firmware"), (REGISTER, 1),
             (REG_ACK_TIMEOUT, 2000), (UNIX_TIME, int(time.time())), (IO, 1), (HEALTH, 1),
             (CHIP_FILE, str(home / "state/chip.bin")), (FLASH_FILE, str(home / "state/store.bin"))]

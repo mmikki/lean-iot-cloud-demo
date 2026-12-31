@@ -24,7 +24,7 @@ def read(root, who):
     assert (root / who / f"{who}.pem").stat().st_mode & 0o777 == 0o440
     cert, key = x509.load_pem_x509_certificate(text), ser.load_pem_private_key(text, None)
     assert cert.public_key() == key.public_key()
-    assert [f.name for f in (root / who).iterdir()] == [f"{who}.pem"], "nothing is left behind"
+    assert {f.name for f in (root / who).iterdir()} == {f"{who}.pem", "ca.pem"}, "nothing is left behind"
     return cert
 
 
@@ -73,6 +73,34 @@ def test_one_that_is_no_good_is_replaced(root):
         f.unlink()
     write_pair(root / "ca", "platform", *new_ca("A CA"))        # another, with the same name
     assert renewer.look() and read(root, "broker") != old
+
+
+def test_each_is_told_whom_to_trust_and_after_a_switch_only_the_other(root):
+    """The broker trusts the worker by this file, and the worker the broker."""
+    for _ in range(2):
+        assert renewer.look()
+        ours = (root / "ca/platform.pem").read_bytes()
+        for who in renewer.FOR:
+            assert (root / who / "ca.pem").read_bytes() == ours
+            assert (root / who / "ca.pem").stat().st_mode & 0o777 == 0o440
+            read(root, who).verify_directly_issued_by(x509.load_pem_x509_certificate(ours))
+        for f in (root / "ca").iterdir():
+            f.unlink()
+        write_pair(root / "ca", "platform", *new_ca("Another CA"))
+
+
+def test_half_a_switch_changes_nothing(root):
+    """The key is the new CA's already, and its certificate is still the old one's."""
+    assert renewer.look()
+    old = [(root / who / f).read_bytes() for who in renewer.FOR for f in (f"{who}.pem", "ca.pem")]
+    was = (root / "ca/platform.pem").read_bytes()
+    for f in (root / "ca").iterdir():
+        f.unlink()
+    write_pair(root / "ca", "platform", *new_ca("A CA"))
+    (root / "ca/platform.pem").chmod(0o600)
+    (root / "ca/platform.pem").write_bytes(was)
+    assert not renewer.look(always=True)
+    assert [(root / who / f).read_bytes() for who in renewer.FOR for f in (f"{who}.pem", "ca.pem")] == old
 
 
 def test_the_old_one_stays_when_it_fails(root, monkeypatch):

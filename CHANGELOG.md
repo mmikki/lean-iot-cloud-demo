@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A second CA for the platform** ([docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen)): the devices trust
+  two from the start, and nothing that runs has the second one's key. After a theft of the first one's, `./demo.sh switch-ca` moves
+  the broker and the worker to the second, for good. The devices come back by themselves. They still trust the first CA until an
+  update takes it out of them, which the demo can't show yet. **An existing installation must be made anew,** as its devices trust one
+  CA only: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **A limit on what one operator changes** ([docs/data-model.md](docs/data-model.md#how-much-may-be-sent-down)): 60 changes of the
   configuration in 10 minutes, over all devices together. Above that the API answers 429, and says until when to wait. The empty map,
   which is off, is always taken. An operator who asks for more than one may send, also of commands, restarts and rollouts, is the new

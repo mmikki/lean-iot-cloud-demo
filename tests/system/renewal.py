@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import signed, until
+from conftest import SECOND_CA, signed, until
 from cryptography import x509
 
 KEPT, HOLDING = Path("/state/renewal.json"), Path("/state/holding")
@@ -87,4 +87,5 @@ def test_the_real_devices_stayed_and_accept_the_new_one(cloud):
 @pytest.mark.older
 def test_an_older_installation_goes_on(cloud):
     until(lambda: all_here(cloud), timeout=60)
-    assert 29 < days(served(signed("T-RENEW-1"))) < 30
+    # It was switched to its second CA before, and the start of an update hasn't brought the first one back.
+    assert 29 < days(served(signed("T-RENEW-1", trusts=SECOND_CA / "platform.pem"))) < 30

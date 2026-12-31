@@ -152,13 +152,16 @@ def test_without_the_brokers_api_it_waits_and_one_refusal_stops_nobody(cloud):
             return db.execute("SELECT array_agg(p.state ORDER BY position), array_agg(DISTINCT d.access::text) "
                               "FROM platform.batch_device p JOIN platform.device d USING (serial) "
                               "WHERE batch = %s", (ident,)).fetchone()
+
+        def ended():        # a batch of another test may be open too: step() goes on with that one as well
+            return [s for s in broker.ended if s in names]
         broker.says = {names[0]: BrokerAway("no answer")}
         b.step()
-        assert now() == (["waiting"] * 3, ["limited"]) and broker.ended == []
+        assert now() == (["waiting"] * 3, ["limited"]) and ended() == []
         broker.says = {names[1]: BrokerError("no")}
         b.not_before = 0
         b.step()
-        assert now()[0] == ["done", "failed", "done"] and broker.ended == [names[0], names[2]]
+        assert now()[0] == ["done", "failed", "done"] and ended() == [names[0], names[2]]
         assert db.execute("SELECT state FROM platform.batch WHERE id = %s", (ident,)).fetchone() == ("done",)
         db.rollback()
 

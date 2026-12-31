@@ -11,6 +11,12 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A limit on changes of the configuration** ([docs/data-model.md](docs/data-model.md#how-much-may-be-sent-down)): a domain of a
+  device is changed at most 15 times at once, and then once each 10 minutes. Above that the API answers 429, and says until when to
+  wait. The empty map, which is off, is always taken. The device's page and the API (`waits_since`) say since when a device hasn't
+  taken a change, and a connected one that hasn't for 15 minutes is the new alarm `change_waits`. **An existing installation must be
+  made anew,** as the database has new columns: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and
+  `./demo.sh up`.
 - **Limits on what is sent to the devices** ([docs/data-model.md](docs/data-model.md#how-much-may-be-sent-down)): a device gets at
   most 10 commands in a minute, 3 restarts in 3 hours and 3 updates in 18 hours. An operator sends at most 60 commands in a
   minute, and starts 20 restarts and 3 rollouts in an hour. Above that the API answers 429. The command that switches off is

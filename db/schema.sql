@@ -115,6 +115,8 @@ CREATE TABLE platform.request (
     finished_at  timestamptz
 );
 CREATE INDEX request_waiting ON platform.request (id) WHERE state = 'waiting';
+CREATE INDEX request_for_domain ON platform.request (serial, (args->>'domain'), requested_at)       -- for the limit, below
+    WHERE kind IN ('configure', 'resolve');
 
 -- The same for many devices, at a pace (demo/batches.py).
 CREATE TABLE platform.batch (
@@ -230,7 +232,12 @@ CREATE TABLE platform.config_domain (
     base_known     boolean NOT NULL DEFAULT false,
     contradicted_n bigint,
     taken_back_n   bigint,
+    -- Since when the device hasn't taken a change, and whether a person was told (demo/changes.py).
+    waits_since    timestamptz,
+    waits_told     boolean NOT NULL DEFAULT false,
     PRIMARY KEY (serial, domain),
+    CHECK ((waits_since IS NULL) = (pending_n IS NULL)),
+    CHECK (waits_since IS NOT NULL OR NOT waits_told),
     CHECK ((desired_schema IS NULL) = (desired_hash IS NULL)),
     CHECK ((pending_n IS NULL) = (pending_msg IS NULL)),
     FOREIGN KEY (domain, desired_schema, desired_hash) REFERENCES platform.config_content
@@ -393,12 +400,14 @@ CREATE TRIGGER no_way_back BEFORE INSERT ON platform.maintenance_order
 -- tables' owner may change a number, which counts at once. A kind that isn't here isn't sent.
 
 CREATE TABLE platform.sending_limit (
-    what        text PRIMARY KEY CHECK (what IN ('command', 'off', 'restart', 'update', 'rollout')),
+    what        text PRIMARY KEY CHECK (what IN ('command', 'off', 'restart', 'update', 'rollout', 'change')),
     to_device   integer CHECK (to_device > 0),      -- at most so many to one device, by all operators together,
     device_in   interval CHECK (device_in > '0'),   -- that are open, or were within this
     by_operator integer CHECK (by_operator > 0),    -- at most so many by one operator, to all devices,
     operator_in interval CHECK (operator_in > '0'), -- within this
-    CHECK ((to_device IS NULL) = (device_in IS NULL)),
+    then_every  interval CHECK (then_every > '0'),  -- instead of device_in: `to_device` at once, and then one each time
+    CHECK ((to_device IS NULL) = (device_in IS NULL AND then_every IS NULL)),
+    CHECK (device_in IS NULL OR then_every IS NULL),
     CHECK ((by_operator IS NULL) = (operator_in IS NULL))
 );
 INSERT INTO platform.sending_limit VALUES
@@ -407,6 +416,8 @@ INSERT INTO platform.sending_limit VALUES
     ('restart', 3, '3 hours', 20, '1 hour'),
     ('update',  3, '18 hours', NULL, NULL),         -- one device's part of a rollout
     ('rollout', NULL, NULL, 3, '1 hour');
+INSERT INTO platform.sending_limit (what, to_device, then_every) VALUES
+    ('change',  15, '10 minutes');                  -- of one configuration domain
 
 -- The command that takes a device to its safe state, exactly. Another product has another.
 CREATE FUNCTION platform.kind_of(body jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -432,6 +443,14 @@ LANGUAGE sql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres
     FROM platform.sending_limit l WHERE l.what = $2 AND l.to_device <= (SELECT count(*) FROM platform.sent_down s
         WHERE s.serial = $1 AND s.what = $2 AND s.last_at > clock_timestamp() - l.device_in)
 $$;
+-- One after the other, each seeing those before it. Otherwise many at the same moment would each be the first.
+CREATE FUNCTION platform.one_by_one() RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'only in a transaction that sees what others have sent' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    PERFORM pg_advisory_xact_lock(2);       -- 1 is demo/publish.py's
+END $$;
 CREATE FUNCTION platform.check_sending() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres_verbose' AS $$
 DECLARE
@@ -447,11 +466,7 @@ BEGIN
         asked := NEW.kind;
     END IF;
     IF asked <> 'update' THEN       -- those are the worker's alone, and one_open_order keeps two from one device
-        -- One after the other, each seeing those before it. Otherwise many at the same moment would each be the first.
-        IF current_setting('transaction_isolation') <> 'read committed' THEN
-            RAISE EXCEPTION 'only in a transaction that sees what others have sent' USING ERRCODE = 'insufficient_privilege';
-        END IF;
-        PERFORM pg_advisory_xact_lock(2);       -- 1 is demo/publish.py's
+        PERFORM platform.one_by_one();
     END IF;
     NEW.created_at := clock_timestamp();        -- not the transaction's beginning, which may be long ago
     SELECT * INTO STRICT most FROM platform.sending_limit l WHERE l.what = asked;
@@ -474,6 +489,49 @@ CREATE TRIGGER sending BEFORE INSERT ON platform.rollout
     FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
 CREATE TRIGGER sending BEFORE INSERT ON platform.maintenance_order
     FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
+
+-- Each change of its configuration wears a device's flash. A device takes 20 of a domain at once, and then one each 10 minutes
+-- (the client, after its release 0.10.0). It drops one too many and doesn't say so to whoever asked for it: we do, before.
+
+-- When the next one may be asked for, by the same rule: `to_device` at once, and one more after each `then_every`. NULL: at
+-- any time. What the worker couldn't do doesn't count, nor does the same content asked for twice. A week is long enough to
+-- look back: only who used up every one of 1,000 changes would gain by it.
+CREATE FUNCTION platform.next_change(serial platform.serial, domain text) RETURNS timestamptz
+LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+    WITH asked AS (
+        SELECT r.requested_at AS at, r.id, r.kind, r.args->'content' AS content, lag(r.kind) OVER one AS kind_before,
+               lag(r.args->'content') OVER one AS content_before
+        FROM platform.request r WHERE r.serial = $1 AND r.kind IN ('configure', 'resolve') AND r.args->>'domain' = $2
+            AND r.state <> 'failed' AND r.requested_at > clock_timestamp() - interval '7 days'
+        WINDOW one AS (ORDER BY r.requested_at, r.id)
+    ), counted AS (
+        SELECT at, count(*) OVER (ORDER BY at DESC, id DESC) AS so_many_since FROM asked
+        WHERE (kind, kind_before) IS DISTINCT FROM ('configure', 'configure') OR content IS DISTINCT FROM content_before
+    )
+    SELECT max(c.at + (c.so_many_since - l.to_device + 1) * l.then_every)
+    FROM counted c, platform.sending_limit l WHERE l.what = 'change'
+$$;
+CREATE FUNCTION platform.check_changes() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET intervalstyle = 'postgres_verbose' SET timezone = 'UTC' AS $$
+DECLARE
+    most   platform.sending_limit;
+    may_at timestamptz;
+BEGIN
+    PERFORM platform.one_by_one();
+    NEW.requested_at := clock_timestamp();
+    SELECT * INTO STRICT most FROM platform.sending_limit l WHERE l.what = 'change';
+    may_at := platform.next_change(NEW.serial, NEW.args->>'domain');
+    -- The empty map is off, or the built-in values. The device always takes it, and nobody may use up the way to it.
+    IF may_at > NEW.requested_at AND NEW.args->'content' IS DISTINCT FROM '{}' THEN
+        RAISE EXCEPTION 'Too many: % gets at most % changes of "%" at once, and then one each %. Wait % min, until % UTC',
+            NEW.serial, most.to_device, NEW.args->>'domain', ltrim(most.then_every::text, '@ '),
+            ceil(extract(epoch FROM may_at - NEW.requested_at) / 60)::integer,
+            to_char(may_at + interval '59.999999 s', 'HH24:MI');
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER sending BEFORE INSERT ON platform.request
+    FOR EACH ROW WHEN (NEW.kind IN ('configure', 'resolve')) EXECUTE FUNCTION platform.check_changes();
 
 -- --- What people must see -----------------------------------------------------------
 

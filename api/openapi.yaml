@@ -350,6 +350,8 @@ paths:
       description: |
         A setting left out is off, not a default. Refused if it is larger than the device says it takes, while somebody
         must decide about this domain first, and for the moment until the cloud knows what the device has there.
+        A domain of a device takes 15 changes at once, and then one each 10 minutes, decisions included. The empty
+        content, off, is never refused for that.
       requestBody:
         required: true
         content:
@@ -361,7 +363,14 @@ paths:
               properties:
                 schema: { type: integer, minimum: 1 }
                 content: { type: object }
-      responses: *asked
+      responses: &changed
+        '202': { description: Asked for, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /devices/{serial}/config/{domain}/resolve:
     parameters:
@@ -389,7 +398,7 @@ paths:
                 content: { type: object }
               if: { properties: { how: { const: replace } } }
               then: { required: [content] }
-      responses: *asked
+      responses: *changed
 
   /devices/{serial}/health-reports:
     parameters: [{ $ref: '#/components/parameters/Serial' }]
@@ -798,7 +807,7 @@ components:
       description: "[n, e]: the cloud's changes applied, and the local edits since"
     ConfigDomain:
       type: object
-      required: [domain, status, schema, reported, content, desired]
+      required: [domain, status, schema, reported, content, desired, waits_since]
       properties:
         domain: { type: string }
         status: { enum: [ok, drifted, conflict, unknown_base, rejected, fetching, pending, over_limit, null] }
@@ -806,6 +815,9 @@ components:
         reported: { oneOf: [{ $ref: '#/components/schemas/Counts' }, { type: 'null' }] }
         content: { type: [object, 'null'], description: "The device's, once we have it" }
         desired: { type: [object, 'null'] }
+        waits_since:
+          oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }]
+          description: Since when the device hasn't taken a change that is on its way. It goes again until it does
     Series:
       type: object
       required: [name, names, points]
@@ -825,7 +837,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, not_its_device, site_list, no_site_state] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, not_its_device, site_list, no_site_state] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

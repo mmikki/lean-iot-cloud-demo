@@ -131,6 +131,7 @@ services:
       BAN_SYNC_S: "${BAN_SYNC_S:-60}"
       NO_REPORT_S: "${NO_REPORT_S:-120}"
       QUIET_S: "${QUIET_S:-129600}"
+      CHANGE_WAITS_S: "${CHANGE_WAITS_S:-900}"
       LOOK_S: "${LOOK_S:-15}"
       CERT_LOOK_S: "${CERT_LOOK_S:-3600}"
       ACT_BY_ITSELF: "${ACT_BY_ITSELF:-yes}"        # "no": a device is held or shut out by a person only

@@ -124,6 +124,7 @@ one device's record in memory. The tables hold that record:
 | What the device last reported, and its status | `config_domain`: `reported`, `status`, `seq` |
 | What we want it to have | `config_domain`: `desired_schema`, `desired_hash` |
 | The change on its way | `config_domain`: `pending_n`, `pending_expect`, `pending_msg` |
+| Nothing: this is only here. Since when the device hasn't taken a change, and whether a person was told | `config_domain`: `waits_since`, `waits_told` |
 | What each change number stood for | `config_base` |
 | The contents, each stored once for the whole fleet | `config_content`, by hash |
 | The storage's lives, and local edits | `config_life`, `config_edit` |
@@ -131,6 +132,15 @@ one device's record in memory. The tables hold that record:
 **`base_known` keeps two cases apart** that look alike: no record because the
 factory left the domain empty, and records that we lost. The first is in
 order, and the second needs a person.
+
+**When a device doesn't take a change** ([changes.py](../demo/changes.py)), it doesn't say so. It drops one too many without an answer,
+and a change can also get lost, or meet storage that takes no writes. The operator isn't left to guess:
+
+- The device's page says since when a change waits, and the API has it as `waits_since`. The change goes again until the device takes it.
+- A connected device that hasn't taken one for 15 minutes (`CHANGE_WAITS_S`) raises the alarm `change_waits`. It names all the domains
+  that wait, and says when it is over. One that a person closed doesn't come again for the same wait.
+- A new connection doesn't begin the wait anew, nor does another change that is asked for meanwhile. A device that has just come back
+  gets a minute first.
 
 ## 5. Rules the database keeps
 
@@ -152,6 +162,7 @@ Not only the code: a mistake in the code can't break these.
 | No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
 | An update with no way back needs an order that says so | A trigger compares the security counters |
 | A device gets only so many commands, restarts and updates, and so does the fleet from one operator | A trigger counts what is there already, one after the other: [below](#how-much-may-be-sent-down) |
+| A domain of a device's configuration is changed only so often | A trigger, in the same way |
 | A release can't be changed or deleted, nor added by the worker or the web part | Only the publisher's user may add one, and no user may more |
 | A release is always in the audit | A trigger. The publisher can't write there itself |
 | A stored file is the one whose hash is stored | A check |
@@ -175,6 +186,7 @@ A device protects itself, and obeys only so many. A flood to the whole fleet is 
 | `restart` | 3 in 3 hours | 20 in an hour |
 | `update` | 3 in 18 hours, also one that the worker repeats | |
 | `rollout` | | 3 in an hour, each of at most 200 devices |
+| `change`, of one configuration domain | 15 at once, and then one each 10 minutes | |
 
 - **For a device, what is open counts,** however old it is, and what is over counts until its time has passed. So a device that was
   away doesn't get a day's commands at once. What was never sent doesn't count once it has expired.
@@ -189,7 +201,19 @@ A device protects itself, and obeys only so many. A flood to the whole fleet is 
       -c "UPDATE platform.sending_limit SET by_operator = 10 WHERE what = 'rollout'"
   ```
 
-- **A change of the configuration has no limit yet,** neither here nor in the device.
+  Of `change`, the numbers are `to_device` and `then_every`.
+
+**Changes of the configuration** wear the device's flash. After its release 0.10.0 the client takes 20 of a domain at once, then one
+each 10 minutes, and drops one too many without an answer. So the cloud refuses first, and says until when to wait.
+
+- **The empty map is always taken.** It is off, or the built-in values. It counts all the same, so the change after it waits for 20
+  minutes at most.
+- **A decision counts too,** whether it adopts, reverts or replaces. What the worker couldn't do doesn't count, nor does the same
+  content asked for twice in a row.
+- **A site's list has no limit here.** The worker makes it, also when a device is held, and that must never wait. A gateway's build of
+  the client takes 100 changes at once, then one a minute.
+- **There is no limit for one operator over the whole fleet.** Whoever has an operator's password can change every domain of
+  every device 15 times at once.
 
 ## 6. How the worker writes
 

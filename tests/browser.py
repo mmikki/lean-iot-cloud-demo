@@ -31,7 +31,8 @@ def main() -> None:
         def session(name, **kw):
             page = browser.new_context(viewport={"width": 1100, "height": 1500}, **kw).new_page()
             page.on("pageerror", lambda e: wrong.append(str(e)))
-            page.on("console", lambda m: wrong.append(m.text) if m.type == "error" and not re.search("401|409", m.text) else None)
+            page.on("console", lambda m: wrong.append(m.text)
+                    if m.type == "error" and not re.search("401|409|429", m.text) else None)
             sign_in(page, name)
             return page
         releaser, operator = session("releaser"), session("operator", color_scheme="dark")
@@ -62,6 +63,19 @@ def main() -> None:
         expect(operator.locator(".chart path.line")).to_have_attribute("d", re.compile("L"), timeout=20000)
         operator.locator(".chart svg").hover()
         expect(operator.locator(".chart .tip")).to_contain_text("°C")
+
+        # A change that waits for a device which is away (test_changes.py), and until when to wait for the next.
+        operator.goto(f"{URL}/#/device/T-CHANGE-AWAY")
+        expect(operator.locator("[data-domain=telemetry]")).to_contain_text(re.compile(r"Not on the device yet, since \d"))
+        section = operator.locator("section", has=operator.get_by_role("heading", name="Configuration"))
+        section.screenshot(path=SHOTS / "waits.png")
+        operator.goto(f"{URL}/#/device/T-CHANGE-A")
+        domain = operator.locator("[data-domain=telemetry]")
+        domain.get_by_text("Change", exact=True).click()
+        domain.get_by_role("textbox").fill('{"enabled": true, "interval_s": 9}')
+        domain.get_by_role("button", name="Send").click()
+        expect(operator.locator("#toast")).to_contain_text("Wait ")
+        operator.goto(f"{URL}/#/device/{SERIAL}")
 
         # What it told since it was started, and what another never tells.
         expect(operator.locator("main")).to_contain_text("Round trip to the broker", timeout=90000)

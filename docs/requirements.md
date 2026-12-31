@@ -133,6 +133,8 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | CFG-1 | M | 2 | Implements the reconciled model as the cloud guide's section 4 says, and keeps its state in the database across a restart. |
 | CFG-2 | M | 2 | Passes the scenarios of the client's proof of concept, so the two can't drift apart. |
 | CFG-3 | M | 2 | Shows drift, conflicts and rejected changes, and lets an operator resolve them. A rejected change is never sent again by itself. |
+| CFG-4 | M | 4 | A domain is changed only so often, below what the device takes. The operator is told until when to wait. The empty map, which is off, is always taken. The database keeps to it, whatever the web part does. |
+| CFG-5 | M | 4 | The operator sees since when a device hasn't taken a change. A connected device that hasn't for 15 minutes raises an alarm. |
 
 ### Operation
 

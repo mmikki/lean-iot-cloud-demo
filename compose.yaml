@@ -167,7 +167,7 @@ services:
     user: "10004"
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
-    environment: { CHECK_S: "${CHECK_S:-43200}" }
+    environment: { CHECK_S: "${CHECK_S:-43200}", CHANGE_EVERY_MS: "${CHANGE_EVERY_MS:-}" }
     volumes: [devices:/devices]
     networks: [inside]
     extra_hosts: *hosts

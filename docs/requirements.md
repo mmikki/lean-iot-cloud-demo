@@ -134,7 +134,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | CFG-2 | M | 2 | Passes the scenarios of the client's proof of concept, so the two can't drift apart. |
 | CFG-3 | M | 2 | Shows drift, conflicts and rejected changes, and lets an operator resolve them. A rejected change is never sent again by itself. |
 | CFG-4 | M | 4 | A domain is changed only so often, below what the device takes. The operator is told until when to wait. The empty map, which is off, is always taken. The database keeps to it, whatever the web part does. |
-| CFG-5 | M | 4 | The operator sees since when a device hasn't taken a change. A connected device that hasn't for 15 minutes raises an alarm. |
+| CFG-5 | M | 4 | The operator sees since when a device hasn't taken a change. A connected device that hasn't for 15 minutes raises an alarm. If the device says that it takes no more for now, the page says what that means. |
 
 ### Operation
 
@@ -158,7 +158,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | Question | Answer |
 |---|---|
 | Name | `lean-iot-cloud-demo`: "demo" in the name is itself a warning |
-| The client | A pinned release: 0.5.0 then, 0.6.0 from 2026-12-26, 0.7.0 from 2026-12-28, 0.8.0 from 2026-12-29, 0.9.0 since 2026-12-30 |
+| The client | A pinned release: 0.5.0 then, 0.6.0 from 2026-12-26, 0.7.0 from 2026-12-28, 0.8.0 from 2026-12-29, 0.9.0 from 2026-12-30, 0.11.0 since 2026-12-31 |
 | Start | A Compose file, tested with Podman |
 | Licence | Apache 2.0. It covers this code only, not EMQX |
 | Way of working | The APIs, the data model and the architecture first. Then local work until the first version is ready |

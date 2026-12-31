@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 ACT_MOST=100 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 ACT_MOST=100 CHANGE_EVERY_MS=60000 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.
@@ -72,11 +72,20 @@ faults() {
     done
     py tests/system/faults.py -m released || return 1
     { told a_noisy_modem ./demo.sh break DEMO-0001 modem && told a_flood ./demo.sh break DEMO-0001 flood; } & modem=$!
-    told a_broken_sensor ./demo.sh break DEMO-0002 sensor & sensor=$!
+    { told a_broken_sensor ./demo.sh break DEMO-0002 sensor && told too_many_changes changed_by_others; } & sensor=$!
     wait $modem && wait $sensor || return 1
     told well_again repair_both
 }
 repair_both() { ./demo.sh repair DEMO-0001 && ./demo.sh repair DEMO-0002; }
+# The device starts anew, and may take 20 changes at once again. Then somebody sends it more, past the worker and our own limit:
+# here with the broker's command line, once the test has written them.
+changed_by_others() {
+    rm -f $out/state/changes; ./demo.sh repair DEMO-0002 || return 1
+    { for try in $(seq 120); do
+        if [ -e $out/state/changes ]; then podman exec ${p}_emqx_1 emqx eval "$(cat $out/state/changes)"; break; fi
+        sleep 0.5
+    done; } > $out/changed_by_others.log 2>&1 &
+}
 # The test, after the command: again if the first report came too soon to tell.
 told() {
     test=$1; shift

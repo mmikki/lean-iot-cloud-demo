@@ -139,6 +139,9 @@ and a change can also get lost, or meet storage that takes no writes. The operat
 - The device's page says since when a change waits, and the API has it as `waits_since`. The change goes again until the device takes it.
 - A connected device that hasn't taken one for 15 minutes (`CHANGE_WAITS_S`) raises the alarm `change_waits`. It names all the domains
   that wait, and says when it is over. One that a person closed doesn't come again for the same wait.
+- The device itself says that it drops changes, with the problem `config_waits` in its health report, usually within 5 minutes. The
+  page says beside the change what that means: too many came, and somebody must find out who sends them. Once they stop, ours
+  arrives by itself within 10 minutes.
 - A new connection doesn't begin the wait anew, nor does another change that is asked for meanwhile. A device that has just come back
   gets a minute first.
 
@@ -203,7 +206,7 @@ A device protects itself, and obeys only so many. A flood to the whole fleet is 
 
   Of `change`, the numbers are `to_device` and `then_every`.
 
-**Changes of the configuration** wear the device's flash. After its release 0.10.0 the client takes 20 of a domain at once, then one
+**Changes of the configuration** wear the device's flash. Since its release 0.11.0 the client takes 20 of a domain at once, then one
 each 10 minutes, and drops one too many without an answer. So the cloud refuses first, and says until when to wait.
 
 - **The empty map is always taken.** It is off, or the built-in values. It counts all the same, so the change after it waits for 20

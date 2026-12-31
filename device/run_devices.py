@@ -91,6 +91,9 @@ def device(home: Path) -> None:
         command = ["iotc-ref-gateway", *command[1:], "--forwarder", str(home / "forwarder.json"), "--site-dir", "/site",
                    "--publish-limit", "50,200000"]
         command[command.index("--model") + 1] = "demo-gateway"
+    elif os.environ.get("CHANGE_EVERY_MS"):
+        # For the tests. After 20 changes of a domain at once, a device takes one each 10 minutes.
+        command += ["--change-every-ms", os.environ["CHANGE_EVERY_MS"]]
     while not stopping.is_set():
         has = fault(home)
         with noisy_modem() if has[0] == "modem" else contextlib.nullcontext([]) as more:

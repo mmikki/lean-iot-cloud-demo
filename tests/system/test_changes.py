@@ -4,6 +4,7 @@ back. The worker looks at all devices at once: when one alarm is there, the othe
 
 import pytest
 from conftest import until
+from test_health import body, tell
 
 FIRST = {"enabled": True, "interval_s": 5}
 LATE, SOON = 16, 14         # minutes, on both sides of the limit
@@ -114,6 +115,8 @@ def test_a_change_that_a_connected_device_doesnt_take_is_an_alarm(cloud, ready):
     waiting(cloud, soon, SOON)
     waiting(cloud, back, LATE, registered=0)
     waiting(cloud, away, SOON)
+    tell(cloud, away, body(problems=[{"code": "config_waits", "since_s": 900, "count": 2, "ended_s": 60},
+                                     {"code": "door_open", "since_s": 5}]))
     away.stop()
     until(lambda: not cloud.operator("GET", f"/devices/{away.serial}")[1]["online"])
     ago(cloud, away.serial, 24 * 60, 24 * 60)
@@ -127,3 +130,11 @@ def test_a_change_that_a_connected_device_doesnt_take_is_an_alarm(cloud, ready):
     assert cloud.domain(first.serial)["waits_since"] is None and first.content("telemetry") == telemetry(30)
     assert not alarm(cloud, late) and cloud.domain(late.serial)["status"] == "pending"
     # `away` stays as it is: tests/browser.py looks for what the page says of it.
+
+
+def test_a_device_that_takes_no_more_changes_says_so(cloud, ready):
+    """CFG-5. Its health report says `config_waits`. What that means, and what to do, is on its page: tests/browser.py looks."""
+    d = ready("T-CHANGE-FULL")
+    waiting(cloud, d, 2)
+    tell(cloud, d, body(problems=[{"code": "config_waits", "since_s": 120, "count": 3}]))
+    assert cloud.alarms(d.serial)["problem"]["detail"] == "it reports: config_waits" and not alarm(cloud, d)

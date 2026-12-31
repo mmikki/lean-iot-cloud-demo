@@ -21,6 +21,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import config_store
+from .changes import Changes
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_cbor, read_json
 from .health import Health, configured
 from .maintenance import Orders, piece
@@ -76,7 +77,7 @@ class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
         self.health = Health(db, alarm, self._health_interval)
-        self.quiet = Quiet(db, alarm)
+        self.quiet, self.changes = Quiet(db, alarm), Changes(db, alarm)
         self.watch = Watch(db, alarm, audit, self.narrow)
         self.sites = Sites(db, alarm, audit, self._cloud)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)

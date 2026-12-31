@@ -451,6 +451,7 @@ function configuration(path, can) {
     return el("div", { class: "domain", "data-domain": c.domain },
       el("p", {}, el("strong", {}, c.domain), " ", state(c.status === "ok" ? "good" : c.status in DECIDE ? "bad" : "warn", (c.status || "not reported").replaceAll("_", " ")),
         el("span", { class: "quiet" }, ` ${DECIDE[c.status] || ""}`)),
+      c.waits_since ? el("p", {}, `Not on the device yet, since ${time(c.waits_since)}. It goes again until the device takes it`) : null,
       table(["On the device", "What we want"], [[el("code", {}, c.content ? JSON.stringify(c.content) : "not known"), el("code", {}, c.desired ? JSON.stringify(c.desired) : "nothing set")]]),
       can.can_operate ? el("details", { open: decide }, el("summary", {}, decide ? "Decide" : "Change"),
         el("p", { class: "quiet" }, "The whole domain: a setting left out is off, not a default."), edit,

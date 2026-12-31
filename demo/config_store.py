@@ -65,10 +65,15 @@ class Contents(MutableMapping):
 
 
 def save(db: Connection, rec: Record, contents: MutableMapping) -> None:
+    """Also since when a change waits, which the Record doesn't have: the device's reconnecting, after which the change goes
+    with another number, doesn't begin it anew, nor does another change that is asked for meanwhile."""
     db.execute("UPDATE platform.device SET config_limits = %s, config_life = %s WHERE serial = %s",
                (Jsonb(rec.limits) if rec.limits is not None else None, rec.life, rec.serial))
     names = set(rec.view) | set(rec.status) | set(rec.desired) | set(rec.pending) | set(rec.seq) | set(rec.n) \
         | set(rec.bases) | set(rec.contradicted) | set(rec.taken_back)
+    waited = {d: (n, since, told) for d, n, since, told in db.execute(
+        "SELECT domain, pending_n, waits_since, waits_told FROM platform.config_domain WHERE serial = %s "
+        "AND pending_n IS NOT NULL", (rec.serial,))}
     rows = []
     for d in sorted(names):
         schema = hash_ = None
@@ -77,16 +82,20 @@ def save(db: Connection, rec: Record, contents: MutableMapping) -> None:
             hash_ = _hash(content)
             contents[(d, schema, hash_)] = content
         sent = rec.pending.get(d)
+        n, since, told = waited.get(d, (None, None, False))
+        if sent is None or n is None or rec.view[d]["n"] == n:
+            since, told = None, False       # nothing waits, or not what waited before: the device took that
         rows.append((rec.serial, d, rec.status.get(d), rec.seq.get(d),
                      Jsonb(to_json(rec.view[d])) if d in rec.view else None, schema, hash_, rec.n.get(d, 0),
                      sent and sent["n"], sent and list(sent["expect"]), sent and dcbor.encode(sent["msg"]),
-                     d in rec.bases, rec.contradicted.get(d), rec.taken_back.get(d)))
+                     d in rec.bases, rec.contradicted.get(d), rec.taken_back.get(d), sent is not None, since, told))
     with db.cursor() as c:
         c.execute("DELETE FROM platform.config_base WHERE serial = %s", (rec.serial,))
         c.execute("DELETE FROM platform.config_domain WHERE serial = %s", (rec.serial,))
         c.executemany("INSERT INTO platform.config_domain (serial, domain, status, seq, reported, desired_schema, "
                       "desired_hash, last_n, pending_n, pending_expect, pending_msg, base_known, contradicted_n, "
-                      "taken_back_n) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", rows)
+                      "taken_back_n, waits_since, waits_told) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                      "CASE WHEN %s THEN coalesce(%s, now()) END, %s)", rows)
         c.executemany("INSERT INTO platform.config_base VALUES (%s, %s, %s, %s, %s)",
                       [(rec.serial, d, n, s, h) for d, b in rec.bases.items() for n, (s, h) in b.items()])
         for life in sorted(rec.lives | {NO_LIFE if rec.life is None else rec.life}, key=lambda x: x == rec.life):

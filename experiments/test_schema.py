@@ -1,10 +1,12 @@
 """docs/data-model.md, section 5: what the database itself refuses."""
 import os
 import threading
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
 from psycopg import errors
+from psycopg.types.json import Jsonb
 
 DSN = os.environ["ADMIN_DSN"]
 
@@ -347,9 +349,98 @@ def test_updates_are_few(as_role):
 
 
 def test_without_a_number_nothing_is_sent(as_role):
-    as_role("postgres", "DELETE FROM platform.sending_limit WHERE what = 'command'")
+    as_role("postgres", "DELETE FROM platform.sending_limit WHERE what IN ('command', 'change')")
     with pytest.raises(errors.NoDataFound):
         as_role("demo_web", SEND, "SN-9", PING, "olli", 1)
+    with pytest.raises(errors.NoDataFound):
+        change(as_role, 1)
+
+
+CHANGE = ("INSERT INTO platform.request (kind, serial, args, requested_by) "
+          "SELECT 'configure', %s, jsonb_build_object('domain', %s::text, 'content', jsonb_build_object('n', %s::int + n)), %s "
+          "FROM generate_series(1, %s) n")
+TO = "INSERT INTO platform.request (kind, serial, args, requested_by) VALUES (%s, 'SN-9', %s, 'olli')"
+LATER = "UPDATE platform.request SET requested_at = requested_at - %s::interval"
+
+
+def change(as_role, n, domain="telemetry", serial="SN-9", who="olli", first=0):
+    return as_role("demo_web", CHANGE, serial, domain, first, who, n)
+
+
+def to(as_role, content, kind="configure", **more):
+    return as_role("demo_web", TO, kind, Jsonb({"domain": "telemetry", "content": content, **more}))
+
+
+def test_a_domain_is_changed_15_times_and_then_each_10_minutes(as_role, fleet):
+    """Below what the device takes: 20, and then the same (the client's CMD-4)."""
+    assert change(as_role, 8) == 8 and change(as_role, 7, who="otto", first=8) == 7
+    for who in ("olli", "otto"):
+        with pytest.raises(TOO_MANY, match='SN-9 gets at most 15 changes of "telemetry" at once, and then one each 10 mins. '
+                                           r'Wait 10 min, until \d\d:\d\d UTC'):
+            change(as_role, 1, who=who, first=20)
+    assert change(as_role, 1, domain="health") == 1 and change(as_role, 1, serial=fleet[0]) == 1
+    as_role("postgres", LATER, "9 min")
+    with pytest.raises(TOO_MANY, match="Wait 1 min"):
+        change(as_role, 1, first=20)
+    as_role("postgres", LATER, "1 min")
+    assert change(as_role, 1, first=20) == 1
+    with pytest.raises(TOO_MANY, match="Wait 10 min"):
+        change(as_role, 1, first=21)
+    as_role("postgres", LATER, "100 min")
+    assert change(as_role, 10, first=30) == 10
+    with pytest.raises(TOO_MANY):
+        change(as_role, 1, first=40)
+    as_role("postgres", LATER, "3 days")        # no more than 15 are saved
+    with pytest.raises(TOO_MANY):
+        change(as_role, 16, first=50)
+    assert change(as_role, 15, first=50) == 15
+
+
+def test_until_when_to_wait_is_a_time_to_try_again(as_role):
+    change(as_role, 15)
+    before = datetime.now(UTC)
+    with pytest.raises(TOO_MANY) as e:
+        change(as_role, 1, first=20)
+    may_at = [(t + timedelta(minutes=11)).strftime("until %H:%M UTC") for t in (before - timedelta(seconds=5), datetime.now(UTC))]
+    assert any(t in str(e.value) for t in may_at)       # the next whole minute
+
+
+def test_a_domain_is_always_switched_off_in_place_of_the_next_change(as_role):
+    """As in the device: the empty map is off."""
+    change(as_role, 15)
+    assert to(as_role, {}) == 1
+    for looks_like_it in ({"enabled": False}, {"x": {}}, [], None):
+        with pytest.raises(TOO_MANY, match="Wait 20 min"):
+            to(as_role, looks_like_it)
+    assert [to(as_role, {}) for _ in range(20)] == [1] * 20     # off already: nothing goes to the device
+    as_role("postgres", LATER, "19 min")
+    with pytest.raises(TOO_MANY, match="Wait 1 min"):
+        to(as_role, {"enabled": True})
+    as_role("postgres", LATER, "1 min")
+    assert to(as_role, {"enabled": True}) == 1
+    assert to(as_role, {}, kind="resolve", how="replace") == 1
+
+
+def test_only_what_the_device_may_get_counts(as_role):
+    for _ in range(20):
+        to(as_role, {"a": 1, "b": 2})
+        to(as_role, {"b": 2, "a": 1})               # the same
+    change(as_role, 14)
+    with pytest.raises(TOO_MANY):
+        change(as_role, 1, first=20)
+    as_role("demo_worker", "UPDATE platform.request SET state = 'failed' WHERE args->'content'->>'n' = '3'")
+    assert change(as_role, 1, first=20) == 1        # the worker refused one: too large, for example
+
+
+def test_a_decision_is_a_change_too(as_role):
+    """Also one that sends what was asked for last: the device has something else there."""
+    to(as_role, {"a": 1})
+    for _ in range(14):
+        assert to(as_role, {"a": 1}, kind="resolve", how="replace") == 1
+    with pytest.raises(TOO_MANY):
+        as_role("demo_web", TO, "resolve", Jsonb({"domain": "telemetry", "how": "revert"}))
+    for kind in ("hold", "configure"):              # another kind, and another domain
+        assert as_role("demo_web", TO, kind, Jsonb({"domain": "mqtt", "reason": "r"})) == 1
 
 
 @pytest.fixture
@@ -369,18 +460,21 @@ def web():
         yield connect
         for c in made:
             c.close()
-        for sql in ("command", "device WHERE serial = 'SN-9'", "operator WHERE name = 'olli'"):
+        for sql in ("command", "request", "device WHERE serial = 'SN-9'", "operator WHERE name = 'olli'"):
             admin.execute("DELETE FROM platform." + sql)
 
 
-def test_two_at_the_same_moment_dont_both_get_the_last_place(web):
+@pytest.mark.parametrize("most, one_more", [
+    ((SEND, ("SN-9", PING, "olli", 10)), (SEND, ("SN-9", PING, "olli", 1))),
+    ((CHANGE, ("SN-9", "telemetry", 0, "olli", 15)), (CHANGE, ("SN-9", "telemetry", 20, "olli", 1)))])
+def test_two_at_the_same_moment_dont_both_get_the_last_place(web, most, one_more):
     a, b = web(), web()
-    a.execute(SEND, ("SN-9", PING, "olli", 10))
+    a.execute(*most)
     got = []
 
     def second():
         try:
-            b.execute(SEND, ("SN-9", PING, "olli", 1))
+            b.execute(*one_more)
             got.append("sent")
         except TOO_MANY:
             got.append("too many")
@@ -399,9 +493,12 @@ def test_nobody_counts_with_an_old_view(web):
     old.execute("SELECT now()")
     old.execute(SEND, ("SN-9", PING, "olli", 1))
     assert old.execute("SELECT created_at > now() FROM platform.command").fetchone()[0]
+    old.execute(CHANGE, ("SN-9", "telemetry", 0, "olli", 1))
+    assert old.execute("SELECT requested_at > now() FROM platform.request").fetchone()[0]
     old.commit()
     for level in (psycopg.IsolationLevel.REPEATABLE_READ, psycopg.IsolationLevel.SERIALIZABLE):
-        c = web()
-        c.isolation_level = level
-        with pytest.raises(errors.InsufficientPrivilege):
-            c.execute(SEND, ("SN-9", PING, "olli", 1))
+        for sql in ((SEND, ("SN-9", PING, "olli", 1)), (CHANGE, ("SN-9", "telemetry", 0, "olli", 1))):
+            c = web()
+            c.isolation_level = level
+            with pytest.raises(errors.InsufficientPrivilege):
+                c.execute(*sql)

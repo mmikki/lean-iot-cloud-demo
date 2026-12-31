@@ -520,20 +520,21 @@ def app() -> FastAPI:
                 out.append({"domain": r["domain"], "status": r["status"], "schema": view and view["schema"],
                             "reported": view and [view["n"], view["e"]],
                             "content": view and as_json(content(db, r["domain"], view["schema"], view["content"])),
-                            "desired": as_json(content(db, r["domain"], r["desired_schema"], r["desired_hash"]))})
+                            "desired": as_json(content(db, r["domain"], r["desired_schema"], r["desired_hash"])),
+                            "waits_since": r["waits_since"]})
             return out
 
     @api.put(f"{v}/devices/{{serial}}/config/{{domain}}", status_code=202)
     def configure(who: Who, serial: Serial, domain: Domain, body: Configure) -> dict:
         may(who, "operate")
-        with database() as db:
+        with refusals.limited(who, serial), database() as db:
             return ask(db, "configure", serial, {"domain": domain, "schema": body.schema_, "content": body.content}, who)
 
     @api.post(f"{v}/devices/{{serial}}/config/{{domain}}/resolve", status_code=202)
     def resolve(who: Who, serial: Serial, domain: Domain, body: Resolve) -> dict:
         may(who, "operate")
         args = {"domain": domain, "how": body.how, "reported": body.reported}
-        with database() as db:
+        with refusals.limited(who, serial), database() as db:
             return ask(db, "resolve", serial, args | ({"content": body.content} if body.how == "replace" else {}), who)
 
     @api.get(f"{v}/devices/{{serial}}/telemetry")

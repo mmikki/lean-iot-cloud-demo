@@ -21,6 +21,7 @@ import psycopg
 from .batches import Batches
 from .broker import BrokerError, Emqx
 from .certificates import Certificates
+from .changes import JUST_BACK_S
 from .handlers import Handlers, Send, database_away
 from .requests import Requests
 from .telemetry import PostgresSink
@@ -47,6 +48,7 @@ class Worker:
         self.connected = False
         self.broker_up = False      # connected, and our subscriptions accepted
         self.know_who_is_here = False
+        self.back_at = 0.0          # since when broker_up
         self.routed = lambda sends: sends       # by which way each goes: run() knows, with the database
         self.inbox: queue.Queue[mqtt.MQTTMessage] = queue.Queue(maxsize=10000)
         self.api = Emqx(os.environ.get("EMQX_API", "http://emqx:18083"), secret("api-secret"))
@@ -70,7 +72,7 @@ class Worker:
         if any(r.is_failure for r in reasons):
             log.warning("the broker refuses our subscriptions: %s", ", ".join(map(str, reasons)))
         elif not self.broker_up:
-            self.broker_up = True
+            self.broker_up, self.back_at = True, time.monotonic()
             log.info("connected to the broker")
 
     def _disconnected(self, _client, _userdata, _flags, reason, _properties) -> None:
@@ -168,6 +170,8 @@ class Worker:
                 handlers.silent()
                 if self.know_who_is_here:       # or those who came while we were away would be quiet
                     handlers.quiet.look()
+                    if time.monotonic() - self.back_at > JUST_BACK_S:
+                        handlers.changes.look()
             if every("certificates", CERT_LOOK_S) and not self.certificates.look(db):
                 due["certificates"] = time.monotonic() + min(60, CERT_LOOK_S)
             if every("tidy", 600):

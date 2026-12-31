@@ -90,6 +90,56 @@
         "refused_more": {
           "description": "How many more there are than `refused` has.",
           "$ref": "common.schema.json#/definitions/count"
+        },
+        "away": {
+          "description": "Devices on the list that aren't connected, and haven't been for 5 minutes. First those that never came, then the one that has been away longest.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "serial"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "serial": {
+                "$ref": "../common.schema.json#/definitions/serial"
+              },
+              "last_s": {
+                "description": "How long ago it was last connected. Left out: it never was, as far as this gateway knows.",
+                "$ref": "common.schema.json#/definitions/count"
+              }
+            }
+          }
+        },
+        "away_more": {
+          "description": "How many more there are than `away` has.",
+          "$ref": "common.schema.json#/definitions/count"
+        },
+        "denied": {
+          "description": "The messages of listed devices that the local broker refused, as the device may not send there. Left out: the gateway can't tell, which isn't the same as none.",
+          "type": "object",
+          "required": [
+            "count"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "description": "How many since the site program started. It starts again from 0 with the program.",
+              "$ref": "common.schema.json#/definitions/count"
+            },
+            "last": {
+              "description": "Whose they were: each device once, the newest first.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "../common.schema.json#/definitions/serial"
+              }
+            }
+          }
         }
       }
     },
@@ -183,7 +233,22 @@
             "since_s": 4100,
             "last_s": 12
           }
-        ]
+        ],
+        "away": [
+          {
+            "serial": "SN-0017"
+          },
+          {
+            "serial": "SN-0008",
+            "last_s": 7400
+          }
+        ],
+        "denied": {
+          "count": 3,
+          "last": [
+            "SN-0023"
+          ]
+        }
       },
       "store": {
         "store": "5b1fd20c9a7e4410",

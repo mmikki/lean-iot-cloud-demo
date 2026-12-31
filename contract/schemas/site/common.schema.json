@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://lean-c-iot-client.example/api/schemas/site/common.schema.json",
   "title": "A site's messages: definitions",
-  "description": "A draft: nothing sends these yet. What the messages between a site's gateway and the cloud share (docs/site-contract.md). They are deterministic CBOR (RFC 8949, section 4.2.1), of the reconciliation's subset (RCN-3). As in schemas/recon/, a CBOR byte string is shown, and checked, as its bytes in lower-case hex (api/check_api.py, cbor_as_json).",
+  "description": "A draft: only the site's state is in use, in lean-iot-cloud-demo. What the messages between a site's gateway and the cloud share (docs/site-contract.md). They are deterministic CBOR (RFC 8949, section 4.2.1), of the reconciliation's subset (RCN-3). As in schemas/recon/, a CBOR byte string is shown, and checked, as its bytes in lower-case hex (api/check_api.py, cbor_as_json).",
   "definitions": {
     "store": {
       "description": "A CBOR byte string of 8 random bytes: which store this is, among all that this gateway ever had. Made with the store, kept with it, and made anew when its records are lost or come from a copy. With the gateway's serial number, from the topic, and a reading's number, it names a reading for ever.",

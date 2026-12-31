@@ -132,6 +132,11 @@ const LAYER = { radio: "the radio", network: "the registration with the network"
 const workDone = (r, d) => (r.work ? `${r.work.done} of ${r.work.expected}`
   : d && d.access === "limited" ? el("span", { class: "quiet" }, "none: a held device's telemetry is off") : UNTOLD());
 
+// What an operator should do about a problem. The others say it by their names.
+const TOO_MANY_CHANGES = "It takes no more changes for now, as too many came. They are probably not ours, as our own limit is lower. Find out who sends them. What we want then arrives by itself, within 10 minutes";
+const MEANS = { config_waits: TOO_MANY_CHANGES };
+const goesOn = (report, code) => report !== undefined && report.body.problems.some((p) => p.code === code && p.ended_s === undefined);
+
 function health() {
   return part("Health", ([d, reports]) => {
     if (!reports.length) return el("p", { class: "quiet" }, d.health === "silent" ? "It could report, and hasn't" : "It has sent no health report");
@@ -139,7 +144,8 @@ function health() {
     const rows = [
       ["Work done", el("td", {}, workDone(r, d), r.work ? el("span", { class: "quiet" }, first ? " since its start" : " since the report before") : null)],
       ["Problems", el("td", {}, ...(b.problems.length ? b.problems.map((p) => el("div", {}, state(p.ended_s === undefined ? "bad" : "", p.code.replaceAll("_", " ")),
-        ` began ${lasting(p.since_s)} before the report${p.count > 1 ? `, came ${times(p.count)}` : ""}, and ${p.ended_s === undefined ? "goes on" : `ended ${lasting(p.ended_s)} before it`}`))
+        ` began ${lasting(p.since_s)} before the report${p.count > 1 ? `, came ${times(p.count)}` : ""}, and ${p.ended_s === undefined ? "goes on" : `ended ${lasting(p.ended_s)} before it`}`,
+        p.ended_s === undefined && Object.hasOwn(MEANS, p.code) ? el("p", {}, MEANS[p.code]) : null))
         : ["None"]))],
       ["Running for", lasting(b.uptime_s)],
       ["Connections", `${c.connects} tried, ${c.connect_failures} failed. Ended: ${counts(c.ended, (k) => k.replaceAll("_", " ")) || "none"}`],
@@ -386,7 +392,7 @@ function devicePage(serial) {
   page(serial, [open, now, place, how, telemetry, commands, config, software, reg], async () => {
     const [d, c, k, o, f, t, a, h] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
       api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200"), api("GET", `${path}/health-reports?limit=20`)]);
-    now.show(d); place.show({ site: d.site, gateway: d.gateway }); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show(k); telemetry.show(t);
+    now.show(d); place.show({ site: d.site, gateway: d.gateway }); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show([k, goesOn(h[0], "config_waits")]); telemetry.show(t);
     open.show(a.filter((x) => x.serial === serial));
     for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
   });
@@ -441,7 +447,7 @@ const DECIDE = { drifted: "Changed on the device itself", conflict: "Changed on 
 const RESOLVE = ["drifted", "conflict", "rejected", "unknown_base"];
 
 function configuration(path, can) {
-  return part("Configuration", (domains) => (domains.length ? domains.map((c) => {
+  return part("Configuration", ([domains, tooMany]) => (domains.length ? domains.map((c) => {
     const at = `${path}/config/${encodeURIComponent(c.domain)}`;
     const edit = el("textarea", { rows: "4", spellcheck: "false", "aria-label": `New ${c.domain} configuration` });
     edit.value = JSON.stringify(c.desired || c.content || {}, null, 1);
@@ -451,7 +457,7 @@ function configuration(path, can) {
     return el("div", { class: "domain", "data-domain": c.domain },
       el("p", {}, el("strong", {}, c.domain), " ", state(c.status === "ok" ? "good" : c.status in DECIDE ? "bad" : "warn", (c.status || "not reported").replaceAll("_", " ")),
         el("span", { class: "quiet" }, ` ${DECIDE[c.status] || ""}`)),
-      c.waits_since ? el("p", {}, `Not on the device yet, since ${time(c.waits_since)}. It goes again until the device takes it`) : null,
+      c.waits_since ? el("p", {}, `Not on the device yet, since ${time(c.waits_since)}. ${tooMany ? TOO_MANY_CHANGES : "It goes again until the device takes it"}`) : null,
       table(["On the device", "What we want"], [[el("code", {}, c.content ? JSON.stringify(c.content) : "not known"), el("code", {}, c.desired ? JSON.stringify(c.desired) : "nothing set")]]),
       can.can_operate ? el("details", { open: decide }, el("summary", {}, decide ? "Decide" : "Change"),
         el("p", { class: "quiet" }, "The whole domain: a setting left out is off, not a default."), edit,

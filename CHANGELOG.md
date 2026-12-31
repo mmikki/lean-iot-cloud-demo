@@ -34,12 +34,14 @@ is listed under "Unreleased", and so is each move to a new release of
   answer was `done`, and a moment later somebody had to decide all the same. Nothing of the device's was overwritten.
 - `MODEL-0001` no longer stays connected and deaf if it connects while the database is away. The broker refuses its subscription
   then, and now it asks again.
-- The devices run the client's release 0.9.0. Since 0.8.0, a device that was
-  held while it was away keeps its last messages, and sends them after its
-  release. What is new in 0.9.0 is for a site behind one gateway. For an existing
-  installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its
-  emulated boards keep their firmware until you roll out a new version, made
-  with `./demo.sh release`.
+- **A device that gets too many changes of its configuration says so.** It takes 20 of a domain at once, and then one each 10
+  minutes. The device's page says what its problem `config_waits` means, beside the problem and beside the change that waits:
+  somebody else sends changes, and must be found.
+- The devices run the client's release 0.11.0. They do each command once, and take only so many commands, restarts, updates and
+  changes of the configuration. An updated board registers again after a power cut, whatever its orders are called. Since 0.8.0, a
+  device that was held while it was away keeps its last messages, and sends them after its release. What was new in 0.9.0 is for a
+  site behind one gateway. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its emulated
+  boards keep their firmware until you roll out a new version, made with `./demo.sh release`.
 - `./demo.sh break DEMO-0002 flood`: a device that publishes more than its own
   limit allows, and says so in its health report.
 - `MODEL-0001` no longer stays held after a reconnect if its registration was

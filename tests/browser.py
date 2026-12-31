@@ -66,9 +66,20 @@ def main() -> None:
 
         # A change that waits for a device which is away (test_changes.py), and until when to wait for the next.
         operator.goto(f"{URL}/#/device/T-CHANGE-AWAY")
-        expect(operator.locator("[data-domain=telemetry]")).to_contain_text(re.compile(r"Not on the device yet, since \d"))
+        expect(operator.locator("[data-domain=telemetry]")).to_contain_text(
+            re.compile(r"Not on the device yet, since \d.*It goes again until the device takes it"))
+        expect(operator.locator("main")).to_contain_text("ended 1 min before it")
+        expect(operator.locator("main")).not_to_contain_text("Find out who sends them")
         section = operator.locator("section", has=operator.get_by_role("heading", name="Configuration"))
         section.screenshot(path=SHOTS / "waits.png")
+        # One that takes no more for now says so. The page says what that means, beside the problem and beside the change.
+        operator.goto(f"{URL}/#/device/T-CHANGE-FULL")
+        too_many = re.compile("It takes no more changes for now, as too many came.*Find out who sends them")
+        expect(operator.locator("[data-domain=telemetry]")).to_contain_text(too_many)
+        told = operator.locator("section", has=operator.get_by_role("heading", name="Health"))
+        expect(told).to_contain_text("config waits")
+        expect(told).to_contain_text(too_many)
+        operator.screenshot(path=SHOTS / "too-many-changes.png")
         operator.goto(f"{URL}/#/device/T-CHANGE-A")
         domain = operator.locator("[data-domain=telemetry]")
         domain.get_by_text("Change", exact=True).click()

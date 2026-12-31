@@ -18,9 +18,9 @@ Three things are easy to see:
 3. A held device that still tells how it is. It is often the one in trouble.
 
 What a report contains, and why, is in the client's
-[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/health-report.md).
+[health-report.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.11.0/docs/health-report.md).
 What the cloud should do with it is in its
-[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.9.0/docs/cloud-guide.md),
+[cloud guide](https://github.com/mmikki/lean-c-iot-client/blob/v0.11.0/docs/cloud-guide.md),
 section 5. lean-iot-gateway's
 [page about it](https://github.com/mmikki/lean-iot-gateway/blob/main/docs/health.md)
 has the costs and the reasons.
@@ -136,7 +136,9 @@ so. It shows what a report looks like. It proves nothing about real modems.
 - **A device's page** gets a part, Health:
   - when the last report came, and when the next is due
   - the work done and expected since the report before
-  - its problems, how long each has lasted, and those that are over
+  - its problems, how long each has lasted, and those that are over. Of `config_waits` it says what it means, here and beside the
+    change that waits: too many changes came, and somebody must find out who sends them. They don't come by our worker, whose
+    own limit is lower ([data-model.md](data-model.md#how-much-may-be-sent-down))
   - why connections ended, and how long answers took
   - with a modem: strength **and** noise beside each other, each with a word such as *strong* or *noisy*, and the last loss. The words' limits are rules of thumb for 4G: strong from -90 dBm, weak below -105 dBm, clean from 10 dB, noisy below 0 dB
   - the whole report as the device sent it, folded away, and the last 20 with their times

@@ -491,7 +491,7 @@ CREATE TRIGGER sending BEFORE INSERT ON platform.maintenance_order
     FOR EACH ROW EXECUTE FUNCTION platform.check_sending();
 
 -- Each change of its configuration wears a device's flash. A device takes 20 of a domain at once, and then one each 10 minutes
--- (the client, after its release 0.10.0). It drops one too many and doesn't say so to whoever asked for it: we do, before.
+-- (the client, since its release 0.11.0). It drops one too many and doesn't say so to whoever asked for it: we do, before.
 
 -- When the next one may be asked for, by the same rule: `to_device` at once, and one more after each `then_every`. NULL: at
 -- any time. What the worker couldn't do doesn't count, nor does the same content asked for twice. A week is long enough to

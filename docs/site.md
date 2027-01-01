@@ -121,6 +121,9 @@ All are on the gateway:
 | `site_list` | The site uses another list than ours, a minute after it could have ours. Or the list is larger than the gateway takes |
 | `no_site_state` | It is connected, and has said nothing of its site for 40 minutes |
 
+`site_list` and `no_site_state` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
+thing happens before that, the alarm is there again, with one more in its count.
+
 ### 5.4 What changes in the data
 
 | | |

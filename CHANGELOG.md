@@ -11,6 +11,9 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A site's alarm comes back after it was over** ([docs/site.md](docs/site.md#53-the-alarms)). `site_list` and `no_site_state` stayed
+  marked "Over" if the same thing happened again before somebody had closed them. And `site_list` no longer says "Over" while the newest
+  list is too large to be sent. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`.
 - **A rollout stops by itself on alarms** ([docs/software-updates.md](docs/software-updates.md#when-an-alarm-stops-it)). After its
   first devices it waits, 10 minutes unless you say otherwise, and a new alarm on a device that it has updated stops it, then and
   until the last device is ordered. So does one about the whole fleet. Whoever continues leaves that device out. If the rest

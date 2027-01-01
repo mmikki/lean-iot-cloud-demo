@@ -9,6 +9,9 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+# How long it waits for what it expects, unless told otherwise. Other tests and the devices' faults load the computer beside it,
+# and a page may make 30 requests: 5 s, the usual, was too little twice.
+expect.set_options(timeout=20000)
 URL = os.environ["DEMO_URL"]
 OPERATORS = json.loads(Path("/run/setup/setup.json").read_text())["operators"]
 SHOTS = Path("/shots")

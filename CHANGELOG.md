@@ -11,6 +11,12 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A rollout stops by itself on alarms** ([docs/software-updates.md](docs/software-updates.md#when-an-alarm-stops-it)). After its
+  first devices it waits, 10 minutes unless you say otherwise, and a new alarm on a device that it has updated stops it, then and
+  until the last device is ordered. So does one about the whole fleet. Whoever continues leaves that device out. If the rest
+  hadn't begun, continuing now begins with the first ones again. In the API: `wait_s` in `POST /rollouts`, and the state `watching`
+  with `watch_until`. **An existing installation must be made anew,** as the database has new columns: `./demo.sh reset`, which
+  deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **The whole fleet is held with one button** ([docs/data-model.md](docs/data-model.md#3-a-devices-access)), on the page Devices. It counts for
   every device within seconds, also while the worker is away, and stops every rollout. Every page says so until it is lifted, which
   takes the right to release. Each device then has what it had before. In the API: `GET /fleet`, `POST /fleet/hold` and

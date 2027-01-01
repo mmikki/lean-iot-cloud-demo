@@ -180,8 +180,8 @@ An update can stop every device at once, so this part needs the most care.
 | In the demo | For production |
 |---|---|
 | Both signing keys are in one container on this computer | **In an HSM, apart from each other,** with signing that takes two people and leaves a record. Whoever has a key can write software for every device |
-| A few first, stopped by anything but success | **Keep,** with more waves, such as 1, 10, 100, then the rest. Wait days between them: some faults show only later |
-| A device's own word that it is installed | Also look at what it does afterwards: restarts, errors, telemetry that stops |
+| A few first, then a wait of 10 minutes. Stopped by anything but success, and by a new alarm | **Keep,** with more waves, such as 1, 10, 100, then the rest. Wait hours or days between them: some faults show only later, and a silent device is an alarm only after 36 hours |
+| A device's own word that it is installed, and its alarms afterwards | Also compare the updated devices with the others: restarts, errors, telemetry that stops. A small change in many raises no alarm |
 | The firmware is in PostgreSQL, given out over MQTT by the piece | Object storage. HTTPS for large images |
 | Devices chosen by hand, at any time | Groups, and time windows that suit the devices' users |
 | One line of versions, one model | A line for each model or hardware revision |

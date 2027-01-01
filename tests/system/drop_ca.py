@@ -56,6 +56,11 @@ def test_an_update_takes_it_out_of_a_board(cloud):
 
 @pytest.mark.back
 def test_they_all_come_back_to_the_real_cloud(cloud):
-    here = "SELECT count(*) FROM platform.device WHERE online AND serial = ANY(%s)"
-    boards = [UPDATED, "FW-0002", LEFT]
-    until(lambda: cloud.one(here, boards) == len(boards), timeout=150)
+    """Each has registered anew since the broker was started just now, which takes it longer than this test takes to begin.
+    `online` alone is no proof: it is left from before the broker stopped, as the worker heard of no disconnect. The steps
+    after this one need DEMO-0001."""
+    since = cloud.one("SELECT now()")
+    here = ("SELECT count(*) FROM platform.device d JOIN platform.registration r ON r.id = d.registration "
+            "WHERE d.online AND r.received_at > %s AND d.serial = ANY(%s)")
+    back = [UPDATED, "FW-0002", LEFT, "DEMO-0001"]
+    until(lambda: cloud.one(here, since, back) == len(back), timeout=150)

@@ -117,6 +117,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | CMD-3 | M | 4 | A device gets only so many commands, restarts and updates in a time, and so does the fleet from one operator. The database keeps to it, whatever the web part does. Nothing else can use up what makes a device safer: a hold and a shutting out have no limit, and the command that switches off is counted apart. |
 | CMD-4 | M | 4 | A device that refuses commands as too many raises an alarm, and gets its other commands a minute later. |
 | CMD-5 | M | 4 | An operator who wants to send or change more than one operator may raises an alarm that names them. |
+| CMD-6 | M | 4 | A rollout waits after its first devices, and stops by itself on a new alarm on a device that it has updated, or on one about the whole fleet, while it can still spare a device. Whoever continues it leaves that device out. |
 | TEL-1 | M | 1 | Telemetry from a released device is stored and shown on a small chart. |
 | TEL-2 | M | 1 | Telemetry has its own tables and its own code interface, so an integrator can send it elsewhere without touching the platform's part. |
 | TEL-3 | M | 1 | Telemetry is deleted after a set time, 7 days by default. |

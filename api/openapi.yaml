@@ -511,8 +511,10 @@ paths:
       summary: Update devices, a few of them first
       description: |
         Needs `maintain`. The rest follow once each of the first says that it
-        has installed the version. Anything else, silence too, stops the
-        rollout until somebody continues or ends it. An operator starts at most
+        has installed the version, and `wait_s` later. Anything else, silence
+        too, stops the rollout until somebody continues or ends it. So does a
+        new alarm on a device that it has updated, or one about the whole
+        fleet, until the last device is ordered. An operator starts at most
         3 in an hour, and a device gets at most 3 updates in 18 hours.
       requestBody:
         required: true
@@ -527,6 +529,7 @@ paths:
                 devices: { type: array, minItems: 1, maxItems: 200, uniqueItems: true, items: { $ref: '#/components/schemas/Serial' }, description: 'In this order' }
                 first: { type: integer, minimum: 1, maximum: 200, default: 1, description: How many go before the rest }
                 at_once: { type: integer, minimum: 1, maximum: 100, default: 10, description: How many are under way at a time }
+                wait_s: { type: integer, minimum: 0, maximum: 604800, default: 600, description: 'How long it waits after the first ones, for alarms to come. The default is for the demo: a real fleet needs hours' }
                 no_way_back:
                   type: boolean
                   default: false
@@ -906,17 +909,19 @@ components:
               result: { type: [string, 'null'], description: 'Why it failed, or was skipped' }
     Rollout:
       type: object
-      required: [id, version, no_way_back, first, at_once, created_by, created_at, run_by, state, why, finished_at, devices]
+      required: [id, version, no_way_back, first, at_once, wait_s, watch_until, created_by, created_at, run_by, state, why, finished_at, devices]
       properties:
         id: { type: integer }
         version: { type: string }
         no_way_back: { type: boolean }
         first: { type: integer }
         at_once: { type: integer }
+        wait_s: { type: integer }
+        watch_until: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }], description: 'While it is `watching`: when the rest follow, if no alarm comes' }
         created_by: { type: string }
         created_at: { $ref: '#/components/schemas/Time' }
         run_by: { type: string, description: 'In whose name it goes on: who continued it last' }
-        state: { enum: [first, rest, stopped, ended, done] }
+        state: { enum: [first, watching, rest, stopped, ended, done] }
         why: { type: [string, 'null'], description: Why it stopped or ended }
         finished_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
         devices:

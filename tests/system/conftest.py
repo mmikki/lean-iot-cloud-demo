@@ -126,7 +126,8 @@ class Cloud:
         return o["id"]
 
     def roll_out(self, version, *devices, **more):
-        status, r = self.maintainer("POST", "/rollouts", {"version": version, "devices": devices, **more})
+        """Without the wait after the first ones, unless the test asks for one."""
+        status, r = self.maintainer("POST", "/rollouts", {"version": version, "devices": devices, "wait_s": 0, **more})
         assert status == 202, r
         return r["id"]
 

@@ -168,12 +168,13 @@ Not only the code: a mistake in the code can't break these.
 | A gateway always has a site, and no device at a site is called `site` | Two checks |
 | Only a release or a letting in again can be ended halfway | A check. A hold counts for all its devices from the beginning |
 | Only an operator with `operate` can hold the whole fleet, and only one with `release` can lift that. Both are in the audit | Triggers. A hold that was lifted stays so, and one is in force at a time: a unique index |
-| One open alarm for each device and kind, counted | A unique index |
+| One open alarm for each device and kind, counted. `began_at` is later than `opened_at` if it was over and came back | A unique index |
 | The audit can't be changed or deleted by the worker or the web part | They have no permission to |
 | The web part can't change a device's access | It may only add a request or a batch |
 | EMQX's user sees no table | It may call one function |
 | Only an operator with `maintain` can order an update or a restart, and a device has one open order | A trigger, and a unique index |
 | No update without a rollout, and only the worker can order one | A check, and permissions on the columns |
+| Only the worker moves a rollout on, and it runs in its maker's name until somebody continues it | Permissions on the columns, and a check |
 | An update with no way back needs an order that says so | A trigger compares the security counters |
 | A device gets only so many commands, restarts and updates, and so does the fleet from one operator | A trigger counts what is there already, one after the other: [below](#how-much-may-be-sent-down) |
 | A domain of a device's configuration is changed only so often, and one operator changes only so many of all devices | A trigger, in the same way |

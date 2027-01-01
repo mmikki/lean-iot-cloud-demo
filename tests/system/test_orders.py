@@ -4,8 +4,12 @@ import queue
 import time
 import uuid
 
+import psycopg
 import pytest
-from conftest import until
+from conftest import MADE, until
+
+from demo.handlers import alarm, audit
+from demo.rollout import Rollouts
 
 MODEL = {"platform": {"model": "demo-firmware"}}
 
@@ -16,9 +20,15 @@ def releases(cloud):
 
 
 def says(d, **app):
-    """It registers anew, and says this of itself."""
-    d.answer = None
-    d.publish("register", d.registration(d.core.limits.announce(), app={"version": "1.0.0", **app}, **MODEL))
+    """It registers anew, and says this of itself. Its configuration follows the answer: an alarm that it is missing would
+    stop a rollout."""
+    with d.lock:
+        d.answer = None
+        d.core.disconnect()
+        d.core.out.clear()
+        d.core.connect()
+        d.core.out[:] = [x for x in d.core.out if x[0] != "register"]
+        d.publish("register", d.registration(d.core.limits.announce(), app={"version": "1.0.0", **app}, **MODEL))
     return until(lambda: d.answer)
 
 
@@ -200,7 +210,7 @@ def test_the_first_then_the_rest_a_few_at_a_time(cloud, fleet):
         becomes(cloud, x, "installed", "1.1.0")
     until(lambda: cloud.rollout(r)["state"] == "done")
     # They never report their configuration, which is an alarm if this takes longer than NO_REPORT_S.
-    assert not any(set(cloud.alarms(x.serial)) - {"no_report"} for x in (a, b, c, d))
+    assert not any(cloud.alarms(x.serial) for x in (a, b, c, d))
 
 
 def test_one_that_goes_back_stops_it_until_somebody_decides(cloud, fleet):
@@ -275,6 +285,118 @@ def test_whoever_loses_the_right_stops_with_it(cloud, fleet):
     assert "may no longer" in cloud.rollout(r)["why"] and b.orders.empty()
 
 
+# --- It stops by itself on alarms (CMD-6) -------------------------------------------------
+
+
+def misbehaves(cloud, d, n=1):
+    """An alarm as any device can raise it: a message that is none."""
+    d.publish("cfg/state", b"x")
+    return until(lambda: (a := cloud.alarms(d.serial).get("invalid_message")) and a["count"] >= n and a)
+
+
+def test_it_waits_after_the_first_ones(cloud, fleet):
+    a, b = fleet("ALARM-A", 2)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial, wait_s=4)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    becomes(cloud, a, "installed", "1.1.0")
+    began = time.monotonic()
+    got = until(lambda: (x := cloud.rollout(r))["state"] == "watching" and x)
+    assert got["wait_s"] == 4 and got["watch_until"]
+    until(lambda: orders_of(cloud, r) == ["installed", "sent"])
+    assert time.monotonic() - began > 3 and cloud.rollout(r)["state"] == "rest" and cloud.rollout(r)["watch_until"] is None
+    becomes(cloud, b, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "done")      # nobody is left to be spared: no second wait
+
+
+def test_an_alarm_on_one_that_it_updated_stops_it_once(cloud, fleet):
+    a, b, c = fleet("ALARM-B", 3)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial, c.serial, first=2, wait_s=4)
+    until(lambda: orders_of(cloud, r) == ["sent", "sent", None])
+    for x in (a, b):
+        becomes(cloud, x, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "watching")
+    misbehaves(cloud, a)
+    got = until(lambda: (x := cloud.rollout(r))["state"] == "stopped" and x)
+    assert a.serial in got["why"] and "invalid message" in got["why"] and "rollout_stopped" in cloud.alarms(a.serial)
+    time.sleep(5)       # longer than the wait
+    assert c.orders.empty() and orders_of(cloud, r) == ["installed", "installed", None]
+    # Whoever continues leaves that one out. The other first one is watched anew, for the whole wait.
+    assert cloud.maintainer("POST", f"/rollouts/{r}/continue")[0] == 202
+    until(lambda: cloud.rollout(r)["state"] == "watching")
+    misbehaves(cloud, a, 2)
+    cloud.operator("POST", f"/alarms/{cloud.alarms(a.serial)['invalid_message']['id']}/close")
+    misbehaves(cloud, a)
+    assert [d["passed"] for d in cloud.rollout(r)["devices"]] == [True, False, False]
+    until(lambda: orders_of(cloud, r)[2] == "sent")
+    becomes(cloud, c, "installed", "1.1.0")
+    until(lambda: cloud.rollout(r)["state"] == "done")
+
+
+def test_an_alarm_from_before_the_update_doesnt_count_unless_it_was_over(cloud, fleet):
+    a, b, c, d = fleet("ALARM-C", 4)
+    for x in (a, c):
+        misbehaves(cloud, x)
+    r, over = (cloud.roll_out("1.1.0", x.serial, y.serial, wait_s=3) for x, y in ((a, b), (c, d)))
+    for x, ident in ((a, r), (c, over)):
+        until(lambda ident=ident: orders_of(cloud, ident)[0] == "sent")
+        becomes(cloud, x, "trial", "1.1.0")
+    cloud.db.execute("UPDATE platform.alarm SET detail = 'Over, it says now. It was: ' || detail WHERE serial = %s", (c.serial,))
+    for x in (a, c):
+        misbehaves(cloud, x, 2)
+        becomes(cloud, x, "installed", "1.1.0")
+    until(lambda: cloud.rollout(over)["state"] == "stopped")
+    until(lambda: orders_of(cloud, r) == ["installed", "sent"])
+    assert d.orders.empty()
+
+
+def test_it_is_watched_until_the_last_is_ordered(cloud, fleet):
+    """Without a wait too. One that hasn't got its update yet can't be ill from it."""
+    a, b, c = fleet("ALARM-D", 3)
+    r = cloud.roll_out("1.1.0", a.serial, b.serial, c.serial, at_once=1)
+    until(lambda: orders_of(cloud, r)[0] == "sent")
+    becomes(cloud, a, "installed", "1.1.0")
+    until(lambda: orders_of(cloud, r) == ["installed", "sent", None])
+    misbehaves(cloud, c)
+    misbehaves(cloud, b)        # it still runs the old version
+    time.sleep(1.5)
+    assert cloud.rollout(r)["state"] == "rest"
+    misbehaves(cloud, a)
+    until(lambda: cloud.rollout(r)["state"] == "stopped")
+    becomes(cloud, b, "installed", "1.1.0")         # it had its order already
+    time.sleep(1.5)
+    assert c.orders.empty() and orders_of(cloud, r) == ["installed", "installed", None]
+
+
+def test_an_alarm_about_the_whole_fleet_stops_it_and_the_clouds_own_doesnt(cloud, fleet):
+    """In a transaction that is never committed: it would stop the rollouts of every other test."""
+    a, b = fleet("ALARM-E", 2)
+    with psycopg.connect(host="db", dbname="demo", user="postgres", password=MADE["passwords"]["admin"]) as db:
+        ident = db.execute("INSERT INTO platform.rollout (version, first, at_once, wait, order_lasts, created_by, run_by) VALUES "
+                           "('1.1.0', 1, 1, '1 hour', '1 hour', 'maintainer', 'maintainer') RETURNING id").fetchone()[0]
+        for n, x in enumerate((a, b)):
+            db.execute("INSERT INTO platform.rollout_device (rollout, serial, position) VALUES (%s, %s, %s)",
+                       (ident, x.serial, n))
+        rollouts = Rollouts(db, alarm, audit)
+
+        def after(sql, *args):
+            db.execute(sql, args)
+            with db.transaction():
+                rollouts._go_on(ident)
+            return db.execute("SELECT state FROM platform.rollout WHERE id = %s", (ident,)).fetchone()[0]
+        raised = "INSERT INTO platform.alarm (serial, kind, detail, began_at) VALUES ('*', %s, 'x', now() + %s::interval)"
+        assert after(raised, "certificate", "1 s") == "first"
+        assert after(raised, "many_suspects", "-1 hour") == "first"         # it was there before
+        assert after(raised, "quiet", "1 min") == "stopped"
+        assert "quiet" in db.execute("SELECT why FROM platform.rollout WHERE id = %s", (ident,)).fetchone()[0]
+        # It is open still, and whoever continues knows of it.
+        db.execute("UPDATE platform.alarm SET began_at = now() WHERE serial = '*'")
+        decision = db.execute("INSERT INTO platform.rollout_decision (rollout, decision, decided_by) "
+                              "VALUES (%s, 'continue', 'maintainer') RETURNING id", (ident,)).fetchone()[0]
+        rollouts._decide(decision)
+        assert after("SELECT 1") == "first"
+        db.rollback()
+
+
 def had_updates(cloud, serial, n):
     """Lately, and all are over."""
     r = cloud.one("INSERT INTO platform.rollout (version, first, at_once, order_lasts, created_by, run_by, state, finished_at) "
@@ -321,6 +443,7 @@ def test_a_rollout_must_make_sense(cloud, fleet):
     def status(**body):
         return cloud.maintainer("POST", "/rollouts", {"version": "1.1.0", "devices": [a.serial], **body})[0]
     assert status(devices=[]) == status(devices=[a.serial, a.serial]) == status(first=0) == status(devices=["a/b"]) == 422
+    assert status(wait_s=-1) == status(wait_s=604801) == status(wait_s="long") == 422
     assert status(version="9.9.9") == status(version="1.3.0") == status(devices=[a.serial, "DEMO-0003"]) == 409
     assert status(devices=[a.serial, "NO-SUCH"]) == 404
     for who in (cloud.operator, cloud.releaser):

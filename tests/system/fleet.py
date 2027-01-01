@@ -167,7 +167,7 @@ def test_every_device_is_held_and_gets_back_what_it_had(cloud, every_kind, devic
     # What this test itself did wrong: a reading from a held device, and registrations that say nothing.
     assert open_alarms(cloud) - alarms <= {(held_before.serial, "refused_publish"), ("T-FLEET-SITE", "invalid_message")}
     assert cloud.maintainer("POST", f"/rollouts/{rollout}/continue")[0] == 202
-    until(lambda: cloud.rollout(rollout)["state"] in ("first", "rest"))
+    until(lambda: cloud.rollout(rollout)["state"] == "first")       # the first ones still go first
     assert cloud.maintainer("POST", f"/rollouts/{rollout}/end")[0] == 202
     done = [(a["actor"], a["action"], a["detail"]["reason"]) for a in cloud.operator("GET", "/audit?limit=200")[1]
             if a["action"] in ("fleet_held", "fleet_lifted")]

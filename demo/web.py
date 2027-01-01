@@ -120,6 +120,7 @@ class NewRollout(Body):
     devices: Annotated[list[SerialText], Field(min_length=1, max_length=200)]
     first: int = Field(1, ge=1, le=200)
     at_once: int = Field(10, ge=1, le=100)
+    wait_s: int = Field(600, ge=0, le=604800)
     no_way_back: bool = False
     expires_in_s: int = Field(3600, ge=1, le=604800)
 
@@ -271,9 +272,10 @@ DEVICE = ("SELECT d.serial, d.expected, d.access, d.access_reason, d.access_at, 
 COMMAND = "id, body, created_by, created_at, expires_at, state, attempts, answer, answered_at"
 ORDER = ("id, kind, version, rollout, created_by, created_at, expires_at, state, attempts, sent_at, finished_at, "
          "again_for")
-ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, r.created_by, r.created_at, r.run_by, r.state, r.why, "
-           "r.finished_at, (SELECT json_agg(json_build_object('serial', p.serial, 'passed', p.passed, 'order', "
-           "(SELECT o.state FROM platform.maintenance_order o WHERE o.rollout = r.id AND o.serial = p.serial "
+ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, extract(epoch FROM r.wait)::int AS wait_s, "
+           "CASE WHEN r.state = 'watching' THEN r.watched_from + r.wait END AS watch_until, r.created_by, r.created_at, "
+           "r.run_by, r.state, r.why, r.finished_at, (SELECT json_agg(json_build_object('serial', p.serial, 'passed', p.passed, "
+           "'order', (SELECT o.state FROM platform.maintenance_order o WHERE o.rollout = r.id AND o.serial = p.serial "
            "ORDER BY o.created_at DESC LIMIT 1)) ORDER BY p.position) FROM platform.rollout_device p WHERE p.rollout = r.id) "
            "AS devices FROM platform.rollout r ")
 BATCH = ("SELECT b.id, b.action, b.reason, b.per_second, b.created_by, b.created_at, b.state, b.ended_by, b.finished_at, "
@@ -526,10 +528,11 @@ def app() -> FastAPI:
                 if shuts_out and not body.no_way_back:
                     raise HTTPException(409, f"{body.version} shuts the version of {serial} out for good: there is no way back. "
                                              "Say that you mean it")
-            ident = db.execute("INSERT INTO platform.rollout (version, no_way_back, first, at_once, order_lasts, "
-                               "created_by, run_by) VALUES (%s, %s, %s, %s, make_interval(secs => %s), %s, %s) RETURNING id",
-                               (body.version, body.no_way_back, body.first, body.at_once, body.expires_in_s, who["name"],
-                                who["name"])).fetchone()["id"]
+            ident = db.execute("INSERT INTO platform.rollout (version, no_way_back, first, at_once, wait, order_lasts, "
+                               "created_by, run_by) VALUES (%s, %s, %s, %s, make_interval(secs => %s), "
+                               "make_interval(secs => %s), %s, %s) RETURNING id",
+                               (body.version, body.no_way_back, body.first, body.at_once, body.wait_s, body.expires_in_s,
+                                who["name"], who["name"])).fetchone()["id"]
             for n, serial in enumerate(body.devices):
                 db.execute("INSERT INTO platform.rollout_device (rollout, serial, position) VALUES (%s, %s, %s)",
                            (ident, serial, n))
@@ -543,7 +546,7 @@ def app() -> FastAPI:
             row = db.execute(ROLLOUT + "WHERE r.id = %s", (ident,)).fetchone()
             if row is None:
                 raise HTTPException(404, "No such rollout")
-            if row["state"] not in (("stopped",) if decision == "continue" else ("first", "rest", "stopped")):
+            if row["state"] not in (("stopped",) if decision == "continue" else ("first", "watching", "rest", "stopped")):
                 raise HTTPException(409, "It hasn't stopped" if decision == "continue" else "It is over already")
             db.execute("INSERT INTO platform.rollout_decision (rollout, decision, decided_by) VALUES (%s, %s, %s)",
                        (ident, decision, who["name"]))

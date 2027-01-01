@@ -336,13 +336,13 @@ function firmwarePage() {
     const decide = (what, label) => el("button", { disabled: !session.can_maintain, onclick: doing(async () => { await api("POST", `/rollouts/${r.id}/${what}`); toast(`Rollout ${r.id}: ${label.toLowerCase()}`); await refresh(); }) }, label);
     const over = r.devices.filter((d) => d.order === "installed").length;
     return el("div", { class: "domain", "data-rollout": r.id },
-      el("p", {}, el("strong", {}, `${r.id}: to ${r.version}`), " ", state(ROLLOUT[r.state][0], ROLLOUT[r.state][1]), r.why ? ` ${r.why}.` : "",
+      el("p", {}, el("strong", {}, `${r.id}: to ${r.version}`), " ", state(ROLLOUT[r.state][0], ROLLOUT[r.state][1]), r.watch_until ? ` until ${time(r.watch_until)}` : "", r.why ? ` ${r.why}.` : "",
         el("span", { class: "quiet" }, ` ${over} of ${r.devices.length} installed · by ${r.run_by}, ${time(r.created_at)}`)),
       table(["Device", "State"], r.devices.map((d, n) => [
         el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), n < r.first ? el("span", { class: "quiet" }, " goes first") : null),
         el("td", {}, d.order ? orderState(d.order) : state("", r.state === "done" ? "Had it already" : "Not ordered"), d.passed ? el("span", { class: "quiet" }, " left as it is") : null)])),
       el("div", { class: "row" }, r.state === "stopped" ? decide("continue", "Continue without the failed") : null,
-        ["first", "rest", "stopped"].includes(r.state) ? decide("end", "End") : null));
+        ["first", "watching", "rest", "stopped"].includes(r.state) ? decide("end", "End") : null));
   }) : el("p", { class: "quiet" }, "None yet")));
   const names = (rows, all) => [...rows.map((d, n) => el("span", {}, n ? ", " : "", link(d.serial), el("span", { class: "quiet" },
     ` ${d.version || "no version told"}, ${d.online ? "connected" : d.seen_at ? `last heard ${time(d.seen_at)}` : "never heard"}`))), all > rows.length ? ` and ${all - rows.length} more` : ""];
@@ -366,13 +366,14 @@ function firmwarePage() {
       if (!releases.length) return el("p", { class: "quiet" }, "There is no release yet");
       const pick = el("select", { "aria-label": "Version", onchange: () => offer() }, ...releases.map(([v]) => el("option", { value: v }, v)));
       const first = el("input", { type: "number", min: "1", max: "200", value: "1", "aria-label": "How many go first" });
+      const wait = el("input", { type: "number", min: "0", max: "10080", value: "10", "aria-label": "Minutes to wait after them" });
       const sure = el("input", { type: "checkbox", "aria-label": "No way back" });
       const sureLabel = el("label", { hidden: true }, sure, " There is no way back to an older version. I know");
       const boxes = el("div", { class: "row" });
       const go = el("button", { onclick: doing(async () => {
         const chosen = [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
         if (!chosen.length) throw new Error("Choose at least one device");
-        const r = await api("POST", "/rollouts", { version: pick.value, devices: chosen, first: Number(first.value), no_way_back: sure.checked });
+        const r = await api("POST", "/rollouts", { version: pick.value, devices: chosen, first: Number(first.value), wait_s: Math.round(Number(wait.value) * 60), no_way_back: sure.checked });
         toast(`Rollout ${r.id} to ${r.version}: started`); await refresh();
       }) }, "Start");
       const counters = Object.fromEntries(releases.map(([v, , c]) => [v, c]));
@@ -385,13 +386,14 @@ function firmwarePage() {
         go.disabled = !session.can_maintain || !fit.length;
       };
       offer();
-      return [el("div", { class: "row" }, el("label", {}, "Version ", pick), el("label", {}, "First ", first)), boxes, el("div", { class: "row" }, sureLabel, go)];
+      return [el("div", { class: "row" }, el("label", {}, "Version ", pick), el("label", {}, "First ", first), el("label", {}, "Minutes to wait after them ", wait)),
+        el("p", { class: "quiet" }, "A new alarm on a device that it has updated stops it, as does one about the whole fleet. For a real fleet, wait hours."), boxes, el("div", { class: "row" }, sureLabel, go)];
     });
     return form;
   }
 }
 const models = (release) => [...new Set(release.files.map((f) => f.model))];
-const ROLLOUT = { first: ["warn", "The first ones"], rest: ["warn", "The rest"], stopped: ["bad", "Stopped:"], ended: ["", "Ended:"], done: ["good", "Done"] };
+const ROLLOUT = { first: ["warn", "The first ones"], watching: ["warn", "Watching the first ones for alarms"], rest: ["warn", "The rest"], stopped: ["bad", "Stopped:"], ended: ["", "Ended:"], done: ["good", "Done"] };
 let form;
 
 const UNITS = { temp_mc: ["Temperature", "°C", 1000], supply_mv: ["Supply", "V", 1000] };

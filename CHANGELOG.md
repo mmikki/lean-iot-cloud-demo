@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **Restarts are counted** ([docs/data-model.md](docs/data-model.md#restarts)), each once, and the page Devices shows those of the last
+  day by reason and version. A device that restarts three times in a day without being asked is the alarm `restarts`. More than 10
+  devices with one in a day are `many_restarts`, which also stops the rollouts. In the API: `GET /restarts`. **An existing installation must
+  be made anew,** as the database has a new table: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and
+  `./demo.sh up`.
 - The list of who trusts which CA, on the page Firmware, comes at once. It took up to a second, and kept the database busy, as
   PostgreSQL compiled the query each time: that is switched off in `compose.yaml`. For an existing installation: `./demo.sh up`.
 - **A site's alarm comes back after it was over** ([docs/site.md](docs/site.md#53-the-alarms)). `site_list` and `no_site_state` stayed

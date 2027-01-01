@@ -24,6 +24,8 @@ def test_a_held_device_is_updated(cloud):
     assert (shown(cloud)["access"], shown(cloud)["version"]) == ("limited", "1.1.0")
     done = [a["action"] for a in cloud.operator("GET", f"/audit?serial={BOARD}")[1]]
     assert [a for a in done if a.startswith("update")] == ["update_installed", "update_trial"]
+    # The real board says why it started, and it is counted once, though it registered again when it had confirmed the version.
+    assert cloud.db.execute("SELECT reason, n FROM platform.restart WHERE serial = %s", (BOARD,)).fetchall() == [("reset", 1)]
 
 
 def test_a_version_that_doesnt_start_goes_back(cloud):

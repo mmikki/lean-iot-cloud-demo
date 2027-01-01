@@ -47,9 +47,9 @@ def going_on(body: dict) -> list[str]:
 
 
 class Health:
-    def __init__(self, db: Connection, alarm, device):
-        """`device(serial)`: its configuration's record and the contents."""
-        self.db, self.alarm, self.device = db, alarm, device
+    def __init__(self, db: Connection, alarm, device, restarted):
+        """`device(serial)`: its configuration's record and the contents. `restarted(serial, since)` is told of a restart."""
+        self.db, self.alarm, self.device, self.restarted = db, alarm, device, restarted
 
     def report(self, serial: str, payload: bytes, at: dt.datetime) -> None:
         body = read_json(payload, MOST_BYTES)
@@ -62,7 +62,10 @@ class Health:
                         "telemetry.health_report WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
                         (serial, serial, KEEP_REPORTS))
         was = self.db.execute("SELECT health FROM platform.device WHERE serial = %s", (serial,)).fetchone()[0]
-        work, problems = since(old, (at, body))["work"], going_on(body)
+        between, problems = since(old, (at, body)), going_on(body)
+        work = between["work"]
+        if between["restarted"]:
+            self.restarted(serial, old[0])
         if work is None or work["done"] > 0:
             stands = False
         elif work["expected"] >= STANDS_STILL:

@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .config_store import from_json
 from .health import since
 from .publish import VERSION, number
+from .restarts import FAULTY
 
 log = logging.getLogger("web")
 STATIC = Path(__file__).parent / "static"
@@ -602,6 +603,14 @@ def app() -> FastAPI:
                               "ORDER BY span DESC, received_at DESC LIMIT %s",
                               (minutes * 60 / points, serial, name, since, points)).fetchall()
         return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
+
+    @api.get(f"{v}/restarts")
+    def list_restarts(who: Who, limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            return db.execute("SELECT reason, version, sum(n)::int AS restarts, count(DISTINCT serial)::int AS devices, "
+                              "reason = ANY(%s) AS faulty FROM platform.restart WHERE at > now() - interval '1 day' "
+                              "GROUP BY reason, version ORDER BY faulty DESC, restarts DESC, version, reason LIMIT %s",
+                              (FAULTY, limit)).fetchall()
 
     @api.get(f"{v}/devices/{{serial}}/health-reports")
     def list_health_reports(who: Who, serial: Serial, limit: Limit = 20) -> list[dict]:

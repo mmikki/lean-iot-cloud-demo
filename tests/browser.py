@@ -226,6 +226,8 @@ def main() -> None:
         maintainer.screenshot(path=SHOTS / "rollouts.png")
         rollout.get_by_role("button", name="End").click()
         expect(rollout).to_contain_text("ended by maintainer")
+        maintainer.get_by_role("link", name="Devices").click()
+        expect(maintainer.locator("tr", has_text="Restarted, as ordered or by hand").first).to_be_visible()
         releaser.get_by_role("link", name="Firmware").click()
         expect(releaser.locator("main")).to_contain_text("1.3.0")
         expect(releaser.locator("tr", has_text="1.3.0")).to_contain_text("Shut out for good")

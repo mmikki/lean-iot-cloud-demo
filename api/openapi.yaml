@@ -626,6 +626,22 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /restarts:
+    get:
+      tags: [oversight]
+      operationId: listRestarts
+      summary: How often the devices started in the last day, by reason and version
+      description: |
+        As far as the devices tell. One that doesn't count its starts may
+        have had more. The faulty ones first.
+      parameters: [{ $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200':
+          description: The most first
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Restarts' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   /alarms:
     get:
       tags: [oversight]
@@ -988,13 +1004,22 @@ components:
             prefixItems: [{ $ref: '#/components/schemas/Time' }, { type: [number, 'null'] }]
             minItems: 2
             maxItems: 2
+    Restarts:
+      type: object
+      required: [reason, version, restarts, devices, faulty]
+      properties:
+        reason: { enum: [power_on, reset, brownout, update, unknown, watchdog, fault, silence], description: '`silence`: it restarted itself, as nobody had answered it for days' }
+        version: { type: string, description: 'The software it ran then. Empty: it didn''t say' }
+        restarts: { type: integer }
+        devices: { type: integer }
+        faulty: { type: boolean, description: Nobody asked for it }
     Alarm:
       type: object
       required: [id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by]
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself. For `operator_limit`: `*` and the operator''s name' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

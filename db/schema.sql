@@ -707,6 +707,18 @@ CREATE TABLE platform.presence (            -- connections and takeovers, for th
 );
 CREATE INDEX presence_recent ON platform.presence (serial, event, at);
 
+CREATE TABLE platform.restart (             -- the devices', as far as we can tell; kept a day (demo/restarts.py)
+    id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    serial  platform.serial NOT NULL,
+    at      timestamptz NOT NULL DEFAULT now(),
+    reason  text NOT NULL CHECK (reason IN ('power_on', 'reset', 'brownout', 'update', 'unknown', 'watchdog', 'fault', 'silence')),
+    n       integer NOT NULL CHECK (n > 0),     -- more than one: those before the last never registered
+    version text NOT NULL DEFAULT '',       -- what it ran then. Its word, like the rest
+    via     platform.serial                 -- the gateway whose word it is. NULL: its own
+);
+CREATE INDEX restart_by_device ON platform.restart (serial, id DESC);
+CREATE INDEX restart_by_age ON platform.restart (at);
+
 CREATE TABLE platform.worker (              -- one row: the worker's sign of life
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
     beat_at timestamptz NOT NULL,
@@ -792,8 +804,8 @@ GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_
     platform.config_domain, platform.config_life, platform.alarm, platform.worker, platform.site_state TO demo_worker;
 GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
 GRANT DELETE ON platform.config_domain TO demo_worker;
-GRANT INSERT ON platform.config_edit, platform.audit, platform.presence TO demo_worker;
-GRANT DELETE ON platform.registration, platform.presence, platform.command, platform.alarm TO demo_worker;
+GRANT INSERT ON platform.config_edit, platform.audit, platform.presence, platform.restart TO demo_worker;
+GRANT DELETE ON platform.registration, platform.presence, platform.restart, platform.command, platform.alarm TO demo_worker;
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, stage_at, finished_at), DELETE ON platform.batch TO demo_worker;
 GRANT UPDATE (state, result, done_at) ON platform.batch_device TO demo_worker;

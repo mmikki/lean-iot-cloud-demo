@@ -568,11 +568,36 @@ def app() -> FastAPI:
     def list_releases(who: Who, limit: Limit = 50) -> list[dict]:
         with database() as db:
             return db.execute(
-                "SELECT version, model, added_at, counter, counter > (SELECT coalesce(max(o.counter), 0) "
+                "SELECT version, added_at, counter, counter > (SELECT coalesce(max(o.counter), 0) "
                 "FROM platform.release o WHERE string_to_array(o.version, '.')::int[] < string_to_array(r.version, '.')::int[]) "
-                "AS shuts_out_older, (SELECT json_agg(json_build_object('place', place, 'size', size, 'sha256', "
-                "encode(sha256, 'hex')) ORDER BY place) FROM platform.release_file f WHERE f.version = r.version) AS files "
+                "AS shuts_out_older, (SELECT json_agg(json_build_object('model', model, 'place', place, 'size', size, 'sha256', "
+                "encode(sha256, 'hex')) ORDER BY model, place) "
+                "FROM platform.release_file f WHERE f.version = r.version) AS files "
                 "FROM platform.release r ORDER BY string_to_array(version, '.')::int[] DESC LIMIT %s", (limit,)).fetchall()
+
+    @api.get(f"{v}/cas")
+    def list_cas(who: Who) -> list[dict]:
+        with database() as db:
+            return db.execute(
+                "SELECT encode(c.sha256, 'hex') AS sha256, c.name, c.serves, c.stolen_at, (SELECT json_build_object("
+                "'yes', count(*) FILTER (WHERE trusts = 'yes'), 'no', count(*) FILTER (WHERE trusts = 'no'), "
+                "'unknown', count(*) FILTER (WHERE trusts = 'unknown')) FROM platform.device_ca t "
+                "WHERE t.sha256 = c.sha256) AS devices "
+                "FROM platform.ca c ORDER BY c.serves DESC, c.name").fetchall()
+
+    @api.get(f"{v}/cas/{{sha256}}/devices")
+    def list_who_trusts(who: Who, sha256: Annotated[str, InPath(pattern="^[0-9a-f]{64}$")],
+                        trusts: Literal["yes", "no", "unknown"] | None = None,
+                        after: Annotated[str, Query(max_length=64)] = "", limit: Limit = 50) -> list[dict]:
+        with database() as db:
+            if db.execute("SELECT 1 FROM platform.ca WHERE sha256 = %s", (bytes.fromhex(sha256),)).fetchone() is None:
+                raise HTTPException(404, "No such CA")
+            return db.execute(
+                "SELECT t.serial, t.trusts, left(r.body->'app'->>'version', 32) AS version, d.online, d.seen_at "
+                "FROM platform.device_ca t JOIN platform.device d ON d.serial = t.serial "
+                "LEFT JOIN platform.registration r ON r.id = d.registration WHERE t.sha256 = %s AND t.serial > %s "
+                "AND (%s::text IS NULL OR t.trusts = %s) ORDER BY t.serial LIMIT %s",
+                (bytes.fromhex(sha256), after, trusts, trusts, limit)).fetchall()
 
     @api.get(f"{v}/alarms")
     def list_alarms(who: Who, all: bool = False, limit: Limit = 50) -> list[dict]:
@@ -630,14 +655,15 @@ def app() -> FastAPI:
 def fits(db, serial: str, version: str) -> None:
     """Whether the device can take this release. It decides itself in the
     end; this tells the operator at once."""
-    release = db.execute("SELECT model FROM platform.release WHERE version = %s", (version,)).fetchone()
-    if release is None:
+    models = [r["model"] for r in db.execute("SELECT DISTINCT model FROM platform.release_file WHERE version = %s ORDER BY model",
+                                             (version,)).fetchall()]
+    if not models:
         raise HTTPException(409, "There is no such release")
     device = db.execute("SELECT r.body->'platform'->>'model' AS model, r.body->'app'->>'version' AS version "
                         "FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
                         "WHERE d.serial = %s", (serial,)).fetchone()
-    if device is None or device["model"] != release["model"]:
-        raise HTTPException(409, f"This release is for {release['model']}, and {serial} hasn't said that it is one")
+    if device is None or device["model"] not in models:
+        raise HTTPException(409, f"This release is for {' and '.join(models)}, and {serial} hasn't said that it is one")
     if VERSION.fullmatch(device["version"] or "") and number(version) <= number(device["version"]):
         raise HTTPException(409, f"{serial} runs {device['version']}, and takes only a newer one")
 

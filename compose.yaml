@@ -38,6 +38,8 @@ services:
     volumes:
       - ca:/out/ca
       - second-ca:/out/second-ca        # the platform's second CA with its key: no other service here may have it
+      - third-ca:/out/third-ca          # nor the next one, made after a theft
+      - cas:/out/cas                    # the CAs' certificates, no key
       - db-secrets:/out/db
       - setup-secrets:/out/setup
       - emqx-secrets:/out/emqx
@@ -77,14 +79,15 @@ services:
     network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
-    volumes: [maker:/maker, firmware:/firmware, releases:/releases]
+    environment: { CAS_FILE: /cas/cas.json }
+    volumes: [maker:/maker, firmware:/firmware, releases:/releases, cas:/cas:ro]
 
   publish:          # once for each release: into the database, if its signature is right
     <<: *back-end
     profiles: [once]
     user: "10008"
     command: [python, -m, demo.publish]
-    volumes: [publisher-secrets:/run/secrets:ro, releases:/releases:ro]
+    volumes: [publisher-secrets:/run/secrets:ro, releases:/releases:ro, cas:/cas:ro]
 
   db:
     image: docker.io/library/postgres:18
@@ -183,6 +186,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
     sysctls: { net.ipv4.ip_unprivileged_port_start: "53" }      # its name server (name_server.py)
+    environment: { BROKER_CAS: "" }     # whom they trust is in their signed firmware
     tmpfs: [/tmp]
     volumes: [boards:/boards, firmware:/firmware:ro]
     networks: [inside]
@@ -236,7 +240,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
     sysctls: { net.ipv4.ip_unprivileged_port_start: "53" }
-    environment: { BROKER_HOST: broker.site.internal, BROKER_CERTIFICATE_NAME: gw-0001.gw.demo.internal, BROKER_CAS: gateway-ca.der }
+    environment: { BROKER_HOST: broker.site.internal, BROKER_CERTIFICATE_NAME: gw-0001.gw.demo.internal, BROKER_CAS: "",
+                   FIRMWARE_KIND: site-, FIRMWARE_MODEL: demo-site-firmware }
     tmpfs: [/tmp]
     volumes: [site-boards:/boards, firmware:/firmware:ro]
     networks: [site]
@@ -257,6 +262,8 @@ networks:
 volumes:
   ca:
   second-ca:
+  third-ca:
+  cas:
   db-secrets:
   setup-secrets:
   emqx-secrets:

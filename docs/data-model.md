@@ -71,7 +71,7 @@ erDiagram
     }
 ```
 
-Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each place in a device's flash; `alarm`, what people must see; `audit`,
+Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
 who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
@@ -169,6 +169,7 @@ Not only the code: a mistake in the code can't break these.
 | Others are told of an operator who wants to send more than that | A trigger on the audit makes the alarm. The web part can't |
 | A release can't be changed or deleted, nor added by the worker or the web part | Only the publisher's user may add one, and no user may more |
 | A release is always in the audit | A trigger. The publisher can't write there itself |
+| A CA that was stolen stays so, and is in the audit | A trigger |
 | A stored file is the one whose hash is stored | A check |
 
 **What this doesn't stop:** somebody who controls the web process can act as

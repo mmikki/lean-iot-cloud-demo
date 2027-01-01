@@ -283,19 +283,19 @@ CREATE DOMAIN platform.version AS text
 
 CREATE TABLE platform.release (
     version  platform.version PRIMARY KEY,
-    model    text NOT NULL,                 -- as the devices it is for name themselves
     -- Once a device has confirmed it, no version with a lower one starts there again.
     counter  bigint NOT NULL CHECK (counter >= 0),
     added_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE platform.release_file (        -- one for each place in a device's flash
+CREATE TABLE platform.release_file (        -- one for each kind of device, and place in its flash
     version platform.version NOT NULL REFERENCES platform.release,
+    model   text NOT NULL,                  -- as the devices it is for name themselves
     place   text NOT NULL CHECK (place IN ('A', 'B')),
     content bytea NOT NULL,
     size    integer NOT NULL GENERATED ALWAYS AS (length(content)) STORED,
     sha256  bytea NOT NULL,
-    PRIMARY KEY (version, place),
+    PRIMARY KEY (version, model, place),
     CHECK (sha256 = pg_catalog.sha256(content))
 );
 -- Not compressed, so that a piece is read without the rest of the file.
@@ -311,6 +311,46 @@ BEGIN
 END $$;
 CREATE TRIGGER in_audit AFTER INSERT ON platform.release
     FOR EACH ROW EXECUTE FUNCTION platform.release_in_audit();
+
+-- Whom the devices trust (docs/production.md, section 1): the platform's CAs and the gateways', from the factory by
+-- demo/publish.py. That one was stolen is never taken back.
+CREATE TABLE platform.ca (
+    sha256    bytea PRIMARY KEY CHECK (length(sha256) = 32),        -- of its certificate
+    name      text NOT NULL,
+    serves    text NOT NULL CHECK (serves IN ('platform', 'gateways')),     -- whose certificates it signs
+    stolen_at timestamptz                   -- when the cloud went over to another
+);
+CREATE FUNCTION platform.ca_stays_stolen() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF OLD.stolen_at IS NOT NULL OR NEW.stolen_at IS NULL THEN
+        RAISE EXCEPTION 'a CA that was stolen stays so' USING ERRCODE = 'check_violation';
+    END IF;
+    INSERT INTO platform.audit (actor, action, detail)
+    VALUES ('publisher', 'ca_stolen', jsonb_build_object('name', NEW.name, 'sha256', encode(NEW.sha256, 'hex')));
+    RETURN NEW;
+END $$;
+CREATE TRIGGER stays_stolen BEFORE UPDATE ON platform.ca
+    FOR EACH ROW EXECUTE FUNCTION platform.ca_stays_stolen();
+
+-- As found in the signed files. No reference to a release: the version that devices leave the factory with isn't one.
+CREATE TABLE platform.firmware_ca (
+    model   text NOT NULL,
+    version platform.version NOT NULL,
+    ca      bytea NOT NULL REFERENCES platform.ca,
+    PRIMARY KEY (model, version, ca)
+);
+
+-- By the version that the device says it runs. Unknown: one that isn't of ours, or whose CAs are in files, as the Linux devices'.
+-- And one on trial: until it has confirmed the new version, it can go back to the old one and whom that trusts.
+CREATE VIEW platform.device_ca AS
+    SELECT d.serial, c.sha256, CASE
+        WHEN g.body->'app'->'update'->>'result' = 'trial' OR NOT EXISTS (SELECT 1 FROM platform.firmware_ca f
+            WHERE f.model = g.body->'platform'->>'model' AND f.version::text = g.body->'app'->>'version') THEN 'unknown'
+        WHEN EXISTS (SELECT 1 FROM platform.firmware_ca f WHERE f.model = g.body->'platform'->>'model'
+            AND f.version::text = g.body->'app'->>'version' AND f.ca = c.sha256) THEN 'yes'
+        ELSE 'no' END AS trusts
+    FROM platform.device d CROSS JOIN platform.ca c LEFT JOIN platform.registration g ON g.id = d.registration;
 
 -- --- Maintenance: updates and restarts -------------------------------------------------
 
@@ -680,10 +720,12 @@ GRANT EXECUTE ON FUNCTION broker.rules TO demo_emqx;
 GRANT USAGE ON SCHEMA platform, telemetry TO demo_worker, demo_web;
 GRANT SELECT ON ALL TABLES IN SCHEMA platform, telemetry TO demo_worker, demo_web;
 REVOKE SELECT ON platform.release_file FROM demo_web;       -- it shows them, and doesn't hand them out
-GRANT SELECT (version, place, size, sha256) ON platform.release_file TO demo_web;
+GRANT SELECT (version, model, place, size, sha256) ON platform.release_file TO demo_web;
 GRANT USAGE ON SCHEMA platform TO demo_publisher;
-GRANT SELECT (version, counter), INSERT (version, model, counter) ON platform.release TO demo_publisher;
-GRANT SELECT (version, place, sha256), INSERT (version, place, content, sha256) ON platform.release_file TO demo_publisher;
+GRANT SELECT (version, counter), INSERT (version, counter) ON platform.release TO demo_publisher;
+GRANT SELECT (version, model, place, sha256), INSERT (version, model, place, content, sha256) ON platform.release_file TO demo_publisher;
+GRANT SELECT, INSERT (sha256, name, serves), UPDATE (stolen_at) ON platform.ca TO demo_publisher;
+GRANT SELECT, INSERT ON platform.firmware_ca TO demo_publisher;
 REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
 GRANT SELECT (name, can_operate, can_release, can_maintain) ON platform.operator TO demo_worker;
 

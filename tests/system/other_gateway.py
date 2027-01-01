@@ -26,17 +26,20 @@ def listener(name, ca):
     return tls
 
 
-def visits(name, enough, ca="gateways", longest=100):
-    """What each visitor said to a gateway of this name: its first message, or why there was none."""
+def visits(name, enough, ca="gateways", longest=100, addresses=None):
+    """What each visitor said to a gateway of this name: its first message, or why there was none. In `addresses`, if given,
+    where each came from."""
     said, end = [], time.monotonic() + longest
     with socket.create_server(("0.0.0.0", 8883)) as s:
         s.settimeout(2)
         while time.monotonic() < end and not enough(said):
             try:
-                c, _ = s.accept()
+                c, where = s.accept()
             except TimeoutError:
                 continue
             c.settimeout(5)
+            if addresses is not None:
+                addresses.append(where[0])
             try:
                 with listener(name, ca).wrap_socket(c, server_side=True) as t:
                     said.append((t.getpeercert()["subject"][0][0][1], t.recv(1)))

@@ -98,8 +98,11 @@ told() {
 }
 start faults faults
 # The page, now that there is something to see on it.
-start browser podman run --rm --network host -v ${p}_setup-secrets:/run/setup:ro -v "$PWD/tests/browser.py:/browser.py:ro,z" \
-    -v "$PWD/$out/shots:/shots:z" -e DEMO_URL=http://127.0.0.1:$DEMO_PORT localhost/lean-iot-cloud-demo-browser:dev python3 /browser.py
+browser() {
+    podman run --rm --network host -v ${p}_setup-secrets:/run/setup:ro -v "$PWD/tests/browser.py:/browser.py:ro,z" \
+        -v "$PWD/$out/shots:/shots:z" -e DEMO_URL=http://127.0.0.1:$DEMO_PORT localhost/lean-iot-cloud-demo-browser:dev python3 /browser.py "$@"
+}
+start browser browser
 finish
 # After the browser: its update must still be under way when the worker is killed.
 start before_restart py tests/system/restart.py -m before; finish
@@ -121,9 +124,9 @@ closed_off() {
     podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null
     [ "$(tr '\n' ' ' < $out/ca.log)" = "platform.key platform.pem " ] || { cat $out/ca.log; return 1; }
     for part in emqx worker web model devices boards db gateway site-broker site-program site-boards; do
-        ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-|second-)?ca " || return 1
+        ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-|second-|third-)?ca " || return 1
     done
-    ! podman inspect ${p}_renewer_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(second-)?ca " || return 1
+    ! podman inspect ${p}_renewer_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(second-|third-)?ca " || return 1
     echo "only the renewer has the platform CA's key, and nobody the second one's"
 }
 start closed_off closed_off
@@ -174,6 +177,19 @@ switched() {
     ./demo.sh switch-ca && py tests/system/second_ca.py -m after
 }
 start switched switched; finish
+# Then a release without the stolen CA, for a board of each kind. And the thief, in the broker's place and at its address.
+dropped() {
+    py tests/system/drop_ca.py -m before || return 1
+    if ./demo.sh release 1.4.0; then echo "it took a release that drops a CA and can be undone"; return 1; fi
+    ./demo.sh release 1.4.0 --security-fix && py tests/system/drop_ca.py -m update || return 1
+    browser stolen || return 1
+    podman stop -t 5 ${p}_emqx_1 || return 1
+    code=0; podman run --rm --network ${p}_inside --ip $DEMO_NET.11 --mac-address 02:00:00:00:00:11 -v "$PWD:/work:ro,z" -v ${p}_ca:/run/ca:ro \
+        -v ${p}_setup-secrets:/run/setup:ro -w /work -e PYTHONPATH=/work:/work/recon localhost/lean-iot-cloud-demo:dev \
+        python -m pytest -q -p no:cacheprovider tests/system/false_cloud.py || code=$?
+    podman start ${p}_emqx_1 && [ $code = 0 ] && py tests/system/drop_ca.py -m back
+}
+start dropped dropped; finish
 podman stop -t 1 ${p}_devices_1 >/dev/null
 start gone py tests/system/quiet.py -m away; finish
 podman start ${p}_devices_1 >/dev/null

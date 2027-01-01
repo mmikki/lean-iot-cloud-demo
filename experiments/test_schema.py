@@ -70,13 +70,18 @@ def test_only_one_who_operates_may_send_a_command(as_role):
     ("demo_worker", "SELECT * FROM platform.session"),
     ("demo_emqx", "SELECT * FROM platform.device"),
     ("demo_emqx", "SELECT * FROM telemetry.reading"),
-    ("demo_web", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)"),
+    ("demo_web", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)"),
     ("demo_web", "SELECT content FROM platform.release_file"),
-    ("demo_worker", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)"),
+    ("demo_worker", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)"),
     ("demo_worker", "UPDATE platform.release_file SET content = ''"),
     ("demo_publisher", "UPDATE platform.release SET counter = 0"),
     ("demo_publisher", "DELETE FROM platform.release_file"),
     ("demo_publisher", "SELECT * FROM platform.device"),
+    ("demo_publisher", "UPDATE platform.ca SET name = 'x'"),
+    ("demo_publisher", "DELETE FROM platform.ca"),
+    ("demo_publisher", "DELETE FROM platform.firmware_ca"),
+    ("demo_web", "UPDATE platform.ca SET stolen_at = now()"),
+    ("demo_worker", "INSERT INTO platform.firmware_ca (model, version, ca) VALUES ('m', '1.1.0', '')"),
     ("demo_publisher", "INSERT INTO platform.audit (actor, action) VALUES ('x', 'y')"),
     ("demo_web", "UPDATE platform.sending_limit SET by_operator = 1000"),
     ("demo_worker", "UPDATE platform.sending_limit SET to_device = NULL"),
@@ -124,9 +129,45 @@ def test_one_open_alarm_of_a_kind(as_role):
         as_role("demo_worker", sql)
 
 
+def test_a_stolen_ca_stays_stolen_and_is_in_the_audit(as_role):
+    as_role("demo_publisher", "INSERT INTO platform.ca (sha256, name, serves) VALUES (sha256('1'), 'one', 'platform')")
+    as_role("demo_publisher", "UPDATE platform.ca SET stolen_at = now()")
+    for again in ("NULL", "now()"):
+        with pytest.raises(errors.CheckViolation):
+            as_role("demo_publisher", f"UPDATE platform.ca SET stolen_at = {again}")
+    assert as_role("demo_web", "SELECT actor, detail->>'name' FROM platform.audit WHERE action = 'ca_stolen'") \
+        == [("publisher", "one")]
+
+
+def registered(as_role, serial, model, version, result):
+    body = {"platform": {"model": model}, "app": {"version": version} | ({"update": {"result": result}} if result else {})}
+    as_role("demo_worker", "WITH r AS (INSERT INTO platform.registration (serial, req, body, answer) "
+            "VALUES (%s, 'r', %s, 'hold') RETURNING id) UPDATE platform.device SET registration = r.id FROM r WHERE serial = %s",
+            serial, Jsonb(body), serial)
+
+
+def test_who_trusts_a_ca_is_known_only_for_a_confirmed_version_of_ours(as_role):
+    """A device on trial can still go back to its old version, and whom that trusts."""
+    for ca in "12":
+        as_role("demo_publisher", f"INSERT INTO platform.ca (sha256, name, serves) VALUES (sha256('{ca}'), '{ca}', 'platform')")
+    for version, ca in (("1.0.0", 1), ("1.1.0", 2)):
+        as_role("demo_publisher", "INSERT INTO platform.firmware_ca (model, version, ca) "
+                f"VALUES ('m', '{version}', sha256('{ca}'))")
+    says = {"T-OLD": ("m", "1.0.0", None), "T-NEW": ("m", "1.1.0", "installed"), "T-TRIAL": ("m", "1.1.0", "trial"),
+            "T-BACK": ("m", "1.0.0", "went_back"), "T-OTHER": ("x", "1.1.0", None), "T-SILENT": None}
+    for serial, body in says.items():
+        as_role("demo_worker", "INSERT INTO platform.device (serial, expected) VALUES (%s, true)", serial)
+        if body:
+            registered(as_role, serial, *body)
+    got = dict(as_role("demo_web", "SELECT serial::text, trusts FROM platform.device_ca "
+                       "WHERE sha256 = sha256('1') AND serial LIKE 'T-%%'"))
+    assert got == {"T-OLD": "yes", "T-BACK": "yes", "T-NEW": "no", "T-TRIAL": "unknown",
+                   "T-OTHER": "unknown", "T-SILENT": "unknown"}
+
+
 def test_a_release_is_added_whole_and_is_in_the_audit(as_role):
-    add = "INSERT INTO platform.release (version, model, counter) VALUES (%s, 'm', 0)"
-    file = "INSERT INTO platform.release_file (version, place, content, sha256) VALUES ('1.1.0', 'A', 'abc', {})"
+    add = "INSERT INTO platform.release (version, counter) VALUES (%s, 0)"
+    file = "INSERT INTO platform.release_file (version, model, place, content, sha256) VALUES ('1.1.0', 'm', 'A', 'abc', {})"
     as_role("demo_publisher", add, "1.1.0")
     with pytest.raises(errors.CheckViolation):
         as_role("demo_publisher", file.format("sha256('abd')"))
@@ -158,7 +199,7 @@ def test_only_one_who_maintains_may_order(as_role, role):
 
 
 def test_only_one_who_maintains_may_start_or_continue_a_rollout(as_role):
-    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
     for who in ("olli", "rita"):
         with pytest.raises(errors.InsufficientPrivilege):
             as_role("demo_web", ROLLOUT, "1.1.0", False, who, who)
@@ -173,7 +214,7 @@ def test_only_one_who_maintains_may_start_or_continue_a_rollout(as_role):
 
 
 def test_the_web_part_can_order_no_update_but_by_a_rollout(as_role):
-    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
     as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
     for sql, args in ((UPDATE, ("1.1.0",)), ("UPDATE platform.rollout SET state = 'rest'", ())):
         with pytest.raises(errors.InsufficientPrivilege):
@@ -186,7 +227,7 @@ def test_the_web_part_can_order_no_update_but_by_a_rollout(as_role):
 def test_what_cant_be_undone_must_be_said(as_role):
     as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 4 WHERE what = 'rollout'")
     for version, counter, said in (("1.1.0", 0, False), ("1.2.0", 1, True), ("1.3.0", 1, False), ("1.4.0", 1, False)):
-        as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES (%s, 'm', %s)",
+        as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES (%s, %s)",
                 version, counter)
         as_role("demo_web", ROLLOUT, version, said, "mia", "mia")
     with pytest.raises(errors.CheckViolation):      # from the factory's version it shuts out too
@@ -334,7 +375,7 @@ def test_an_order_that_was_never_sent_doesnt_count_for_the_device(as_role):
 
 def test_updates_are_few(as_role):
     """A device's are counted for each order, as the worker may repeat one. An operator's for each rollout."""
-    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
     as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
     for _ in range(3):
         assert as_role("demo_web", "SELECT platform.too_many_for('SN-9', 'update')") == [(None,)]
@@ -580,7 +621,7 @@ def test_others_are_told_of_an_operator_who_sends_too_much(as_role):
 
 
 def test_whose_limit_it_was_is_said_for_each_kind(as_role, fleet):
-    as_role("demo_publisher", "INSERT INTO platform.release (version, model, counter) VALUES ('1.1.0', 'm', 0)")
+    as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
     as_role("postgres", "UPDATE platform.sending_limit SET by_operator = 2 WHERE by_operator IS NOT NULL")
     for sql, *args in ((SEND, "SN-9", PING, "olli", 3), (SEND, "SN-9", OFF, "olli", 3), (ROLLOUT, "1.1.0", False, "mia", "mia"),
                        (RESTART_OF, "F-3", "mia")):

@@ -11,6 +11,13 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A release takes a stolen CA out of the boards** ([docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen)).
+  The boards' CAs are in their signed firmware now. After `./demo.sh switch-ca`, `./demo.sh release 2.0.0 --security-fix` makes
+  firmware that no longer trusts the stolen one, and a rollout brings it to the boards. The page Firmware says who still trusts it,
+  who doesn't, and for whom it can't tell, such as the Linux devices, whose CAs are in files. In the API: `GET /cas` and
+  `GET /cas/{sha256}/devices`. A release has files for two kinds of board, as a site's boards trust their gateway's CA: in
+  `GET /releases`, `model` is now said of each file. **An existing installation must be made anew:** `./demo.sh reset`, which
+  deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - The devices run the client's release 0.12.0. A message too large for a device, sent at QoS 1, no longer keeps out the ones after
   it over MQTT 3.1.1, and a broker can't keep a device from finding a dead connection. The demo sends neither, so you won't see a
   difference. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its emulated boards keep their
@@ -18,7 +25,7 @@ is listed under "Unreleased", and so is each move to a new release of
 - **A second CA for the platform** ([docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen)): the devices trust
   two from the start, and nothing that runs has the second one's key. After a theft of the first one's, `./demo.sh switch-ca` moves
   the broker and the worker to the second, for good. The devices come back by themselves. They still trust the first CA until an
-  update takes it out of them, which the demo can't show yet. **An existing installation must be made anew,** as its devices trust one
+  update takes it out of them, as above. **An existing installation must be made anew,** as its devices trust one
   CA only: `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **A limit on what one operator changes** ([docs/data-model.md](docs/data-model.md#how-much-may-be-sent-down)): 60 changes of the
   configuration in 10 minutes, over all devices together. Above that the API answers 429, and says until when to wait. The empty map,

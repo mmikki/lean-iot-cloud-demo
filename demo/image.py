@@ -10,6 +10,7 @@ import struct
 import uuid
 from dataclasses import dataclass
 
+from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization as ser
@@ -52,6 +53,19 @@ def _items(data: bytes, at: int, magic: int) -> tuple[dict[int, bytes], int]:
         items[tag] = data[at:at + n]
         at += n
     return items, end
+
+
+def certificates(data: bytes) -> set[bytes]:
+    """Every certificate in the firmware, as DER: whom it trusts, by what was signed and not by what anybody says of it."""
+    found, at = set(), -1
+    while (at := data.find(b"\x30\x82", at + 1)) >= 0:
+        der = data[at:at + 4 + int.from_bytes(data[at + 2:at + 4], "big")]
+        try:
+            x509.load_der_x509_certificate(der)
+        except ValueError:
+            continue
+        found.add(der)
+    return found
 
 
 def read(data: bytes, keys: list[ec.EllipticCurvePublicKey], model: uuid.UUID) -> Image:

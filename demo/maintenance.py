@@ -41,7 +41,9 @@ def piece(db: Connection, serial: str, payload: bytes) -> tuple[str, bytes] | No
             or type(at) is not int or type(length) is not int or not 0 <= at < 2**24 or not 0 < length <= MOST_IN_A_PIECE:
         raise Invalid("not a question for a piece of firmware")
     row = db.execute("SELECT o.id, o.state, substring(f.content FROM %s FOR %s) FROM platform.maintenance_order o "
+                     "JOIN platform.device d ON d.serial = o.serial JOIN platform.registration g ON g.id = d.registration "
                      "JOIN platform.release_file f ON f.version = o.version AND f.place = %s "
+                     "AND f.model = g.body->'platform'->>'model' "
                      "WHERE o.serial = %s AND o.version = %s AND o.state IN ('sent', 'taken')",
                      (at + 1, length, place, serial, version)).fetchone()
     if row is None:

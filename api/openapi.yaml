@@ -512,6 +512,51 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /cas:
+    get:
+      tags: [updates]
+      operationId: listCas
+      summary: The CAs that devices trust, and how many of them do
+      description: >-
+        By the version that each device says it runs, as the CAs are in its signed firmware. `./demo.sh switch-ca` marks the first
+        one as stolen.
+      responses:
+        '200':
+          description: The platform's CAs and the gateways'
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Ca' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /cas/{sha256}/devices:
+    parameters: [{ name: sha256, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }]
+    get:
+      tags: [updates]
+      operationId: listWhoTrusts
+      summary: Who trusts this CA, by serial number
+      parameters:
+        - { name: trusts, in: query, schema: { $ref: '#/components/schemas/Trusts' } }
+        - { name: after, in: query, description: The last serial number of the page before, schema: { type: string, maxLength: 64, default: '' } }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [serial, trusts, version, online, seen_at]
+                  properties:
+                    serial: { type: string }
+                    trusts: { $ref: '#/components/schemas/Trusts' }
+                    version: { type: [string, 'null'] }
+                    online: { type: boolean }
+                    seen_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   /alarms:
     get:
       tags: [oversight]
@@ -681,24 +726,40 @@ components:
             - type: object
               required: [expected, done]
               properties: { expected: { type: integer, minimum: 0 }, done: { type: integer, minimum: 0 } }
+    Trusts:
+      enum: ['yes', 'no', 'unknown']
+      description: >-
+        unknown: it hasn't registered, its CAs aren't in signed firmware, or it is trying a new version and can still go back
+    Ca:
+      type: object
+      required: [sha256, name, serves, stolen_at, devices]
+      properties:
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: Of its certificate }
+        name: { type: string }
+        serves: { enum: [platform, gateways], description: Whose certificates it signs }
+        stolen_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }], description: When the cloud went over to another }
+        devices:
+          type: object
+          description: How many trust it
+          required: ['yes', 'no', 'unknown']
+          properties: { 'yes': { type: integer }, 'no': { type: integer }, 'unknown': { type: integer } }
     Release:
       type: object
-      required: [version, model, added_at, counter, shuts_out_older, files]
+      required: [version, added_at, counter, shuts_out_older, files]
       properties:
         version: { type: string, pattern: '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}$' }
-        model: { type: string, description: The devices it is for }
         added_at: { $ref: '#/components/schemas/Time' }
         counter: { type: integer, minimum: 0, description: 'Signed with it: a device that has confirmed it starts none with a lower one' }
         shuts_out_older: { type: boolean, description: 'Its counter is higher than that of every version before it. **This can''t be undone**' }
         files:
           type: array
-          description: One for each place in a device's flash
+          description: One for each kind of device that it is for, and place in the device's flash
           minItems: 2
-          maxItems: 2
           items:
             type: object
-            required: [place, size, sha256]
+            required: [model, place, size, sha256]
             properties:
+              model: { type: string, description: As the devices it is for name themselves }
               place: { enum: [A, B] }
               size: { type: integer }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }

@@ -294,7 +294,7 @@ function auditPage() {
 
 function firmwarePage() {
   const list = part("Signed releases", (rows) => table(["Version", "For", "Added", "Size", "Older versions"], rows.map((r) => [
-    r.version, r.model, when(r.added_at), `${Math.round(Math.max(...r.files.map((f) => f.size)) / 1024)} KB`,
+    r.version, models(r).join(", "), when(r.added_at), `${Math.round(Math.max(...r.files.map((f) => f.size)) / 1024)} KB`,
     r.shuts_out_older ? state("warn", "Shut out for good, once a device has confirmed it") : "Stay as a rescue",
   ]), "None yet. On the computer that runs the demo: ./demo.sh release 1.1.0"));
   const rollouts = part("Rollouts", (rows) => (rows.length ? rows.map((r) => {
@@ -309,9 +309,20 @@ function firmwarePage() {
       el("div", { class: "row" }, r.state === "stopped" ? decide("continue", "Continue without the failed") : null,
         ["first", "rest", "stopped"].includes(r.state) ? decide("end", "End") : null));
   }) : el("p", { class: "quiet" }, "None yet")));
-  page("Firmware", [list, start(), rollouts], async () => {
-    const [releases, devices, all] = await Promise.all([api("GET", "/releases?limit=200"), api("GET", "/devices?limit=200"), api("GET", "/rollouts?limit=20")]);
-    list.show(releases); form.show([releases.map((r) => [r.version, r.model, r.counter]), devices.map((d) => [d.serial, d.version, d.model])]); rollouts.show(all);
+  const names = (rows, all) => [...rows.map((d, n) => el("span", {}, n ? ", " : "", link(d.serial), el("span", { class: "quiet" },
+    ` ${d.version || "no version told"}, ${d.online ? "connected" : d.seen_at ? `last heard ${time(d.seen_at)}` : "never heard"}`))), all > rows.length ? ` and ${all - rows.length} more` : ""];
+  const trust = part("Whom the devices trust", ([cas, stolen]) => [
+    table(["CA", "For", "", "Trusted by", "Not by", "Can't tell"], cas.map((c) => [
+      c.name, c.serves === "platform" ? "The cloud" : "A site's gateway", c.stolen_at ? state("bad", "Stolen") : "", c.devices.yes, c.devices.no, c.devices.unknown]), "None told yet"),
+    ...stolen.map(({ ca, yes, unknown }) => el("div", { class: "domain", "data-stolen": ca.sha256 },
+      el("p", {}, state(yes.length ? "bad" : "good", yes.length ? "Still trust the stolen CA: " : "No board is known to trust the stolen CA any more"), ...names(yes, ca.devices.yes)),
+      yes.length ? el("p", {}, "Whoever has its key can pose as the cloud to them. Give them a release from after the theft. One that stays away may be held by a false cloud.") : null,
+      unknown.length ? el("p", {}, "Can't tell: ", ...names(unknown, ca.devices.unknown), ". Their CAs aren't in signed firmware, they never registered, or they are trying a new version.") : null))]);
+  page("Firmware", [list, start(), rollouts, trust], async () => {
+    const [releases, devices, all, cas] = await Promise.all([api("GET", "/releases?limit=200"), api("GET", "/devices?limit=200"), api("GET", "/rollouts?limit=20"), api("GET", "/cas")]);
+    const who = (c, trusts) => api("GET", `/cas/${c.sha256}/devices?limit=200&trusts=${trusts}`);
+    trust.show([cas, await Promise.all(cas.filter((c) => c.stolen_at).map(async (ca) => ({ ca, yes: await who(ca, "yes"), unknown: await who(ca, "unknown") })))]);
+    list.show(releases); form.show([releases.map((r) => [r.version, models(r), r.counter]), devices.map((d) => [d.serial, d.version, d.model])]); rollouts.show(all);
   });
 
   // A new rollout: the devices that could take the chosen version.
@@ -331,8 +342,8 @@ function firmwarePage() {
       }) }, "Start");
       const counters = Object.fromEntries(releases.map(([v, , c]) => [v, c]));
       const offer = () => {
-        const [version, model, counter] = releases.find(([v]) => v === pick.value);
-        const fit = devices.filter(([, v, m]) => m === model && /^\d+\.\d+\.\d+$/.test(v || "") && newer(version, v));
+        const [version, kinds, counter] = releases.find(([v]) => v === pick.value);
+        const fit = devices.filter(([, v, m]) => kinds.includes(m) && /^\d+\.\d+\.\d+$/.test(v || "") && newer(version, v));
         boxes.replaceChildren(...(fit.length ? fit.map(([serial, v]) => el("label", {}, el("input", { type: "checkbox", value: serial }), ` ${serial} (${v})`))
           : [el("span", { class: "quiet" }, "No device can take it")]));
         sureLabel.hidden = !fit.some(([, v]) => counter > (counters[v] || 0)); sure.checked = false;
@@ -344,6 +355,7 @@ function firmwarePage() {
     return form;
   }
 }
+const models = (release) => [...new Set(release.files.map((f) => f.model))];
 const ROLLOUT = { first: ["warn", "The first ones"], rest: ["warn", "The rest"], stopped: ["bad", "Stopped:"], ended: ["", "Ended:"], done: ["good", "Done"] };
 let form;
 
@@ -427,7 +439,7 @@ function maintenance(serial, path, can) {
     show(device, orders, releases) {
       list.show([device.version, orders]);
       const known = /^\d+\.\d+\.\d+$/.test(device.version || "");
-      const fit = releases.filter((r) => r.model === device.model && (!known || newer(r.version, device.version)));
+      const fit = releases.filter((r) => models(r).includes(device.model) && (!known || newer(r.version, device.version)));
       const now = JSON.stringify([device.version, fit]);
       if (now !== last) {
         last = now;

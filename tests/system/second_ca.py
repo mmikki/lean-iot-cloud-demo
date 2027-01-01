@@ -1,7 +1,7 @@
 """The platform CA's key is stolen, and the cloud goes over to its second CA: test.sh runs ./demo.sh switch-ca between these.
 
 The devices trust both, so the thief can still pose as the cloud to them. That ends when an update takes the first CA out of
-them, which the demo can't show yet (docs/production.md)."""
+them (drop_ca.py)."""
 
 import json
 import socket

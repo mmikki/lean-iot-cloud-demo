@@ -9,8 +9,9 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec, utils
-from demo.image import MOST, Image, Invalid, read
-from demo.publish import checked
+from demo.image import MOST, Image, Invalid, certificates, read
+from demo.publish import checked, trusted
+from factory import new_ca
 
 RELEASE, SPARE, OTHER = (ec.generate_private_key(ec.SECP256R1()) for _ in range(3))
 KEYS = [RELEASE.public_key(), SPARE.public_key()]
@@ -77,3 +78,51 @@ def test_the_two_files_of_a_release_belong_together():
                            ("1.1.0", {"A": a, "B": signed(address=0xA0000, counter=1)})):
         with pytest.raises(Invalid):
             checked(version, files, KEYS, MODEL)
+
+
+# --- The CAs in a release ---------------------------------------------------------
+
+def authority(serves, state):
+    cert = new_ca(f"{serves}, {state}")[1]
+    return {"name": f"{serves}, {state}", "serves": serves, "state": state, "pem": cert.public_bytes(ser.Encoding.PEM).decode(),
+            "sha256": cert.fingerprint(hashes.SHA256()).hex()}, cert.public_bytes(ser.Encoding.DER)
+
+
+(STOLEN, D_STOLEN), (IN_USE, D_IN_USE), (NEXT, D_NEXT), (GATEWAYS, D_GATEWAYS) = (authority(*a) for a in (
+    ("platform", "stolen"), ("platform", "in use"), ("platform", "spare"), ("gateways", "in use")))
+CAS = [STOLEN, IN_USE, NEXT, GATEWAYS]
+STRANGE = authority("platform", "spare")[1]
+
+
+def with_cas(*ders, more=b"\x30\x82\x01\x00 0\x82 no certificate"):
+    return b"code" + b"between".join(ders) + more
+
+
+def test_the_cas_are_read_from_the_signed_file_itself():
+    assert certificates(with_cas()) == set()
+    assert certificates(with_cas(D_IN_USE, D_NEXT)) == {D_IN_USE, D_NEXT}
+    assert certificates(D_IN_USE[:-1]) == set()
+
+
+def test_what_a_release_trusts():
+    both = {bytes.fromhex(c["sha256"]) for c in (IN_USE, NEXT)}
+    a, b = with_cas(D_IN_USE, D_NEXT), b"place B" + with_cas(D_IN_USE, D_NEXT)
+    assert trusted([a, b], CAS, "platform") == both
+    assert trusted([with_cas(D_GATEWAYS)], CAS, "gateways") == {bytes.fromhex(GATEWAYS["sha256"])}
+    # One from before the theft is there already, and must still be known for what it is.
+    assert trusted([with_cas(D_STOLEN, D_IN_USE)], CAS, "platform", new=False) == {
+        bytes.fromhex(c["sha256"]) for c in (STOLEN, IN_USE)}
+
+
+@pytest.mark.parametrize("why, files, serves", [
+    ("stolen", [with_cas(D_STOLEN, D_IN_USE)], "platform"),
+    ("nobody knows", [with_cas(D_IN_USE, STRANGE)], "platform"),
+    ("another", [with_cas(D_IN_USE, D_GATEWAYS)], "platform"),
+    ("another", [with_cas(D_IN_USE)], "gateways"),
+    ("couldn't connect", [with_cas(D_NEXT)], "platform"),
+    ("couldn't connect", [with_cas()], "platform"),
+    ("differ", [with_cas(D_IN_USE), with_cas(D_IN_USE, D_NEXT)], "platform"),
+])
+def test_a_release_with_the_wrong_cas_is_refused(why, files, serves):
+    with pytest.raises(Invalid, match=why):
+        trusted(files, CAS, serves)

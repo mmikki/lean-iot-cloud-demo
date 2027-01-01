@@ -8,7 +8,7 @@
 
 ## 1. What it shows
 
-A small site: one Linux gateway, and emulated boards that reach the cloud only through it. The boards run the same signed firmware as the others.
+A small site: one Linux gateway, and emulated boards that reach the cloud only through it. The boards run the same program as the others, signed as another model: they trust the gateways' CA in place of the cloud's, and that is in the signed firmware.
 
 **In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. Until then, readings from while the link is cut come late, with the time of their arrival. Only the first thousand messages wait, in the local broker's memory. What comes after them is lost, and so is everything if that broker restarts. The page says so.
 

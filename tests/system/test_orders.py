@@ -45,7 +45,8 @@ def ask(d, version="1.1.0", place="B", at=0, length=512):
 
 def test_the_pieces_are_the_file(cloud, ordered):
     d, ident = ordered("T-FW-1")
-    content = cloud.one("SELECT content FROM platform.release_file WHERE (version, place) = ('1.1.0', 'B')")
+    content = cloud.one("SELECT content FROM platform.release_file "
+                        "WHERE (version, model, place) = ('1.1.0', 'demo-firmware', 'B')")
     for at in (0, 512, len(content) - 100, len(content)):
         ask(d, at=at)
         assert d.pieces.get(timeout=5) == (f"fw/1.1.0/B/{at}", content[at:at + 512])

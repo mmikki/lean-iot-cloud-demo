@@ -84,12 +84,14 @@ shows what has been added.
 ## 5. A release
 
 One row for the version, and one file for each place in the device's flash, as
-the firmware is built for its address.
+the firmware is built for its address. And that for two kinds of board: whom a board trusts is in its signed
+firmware, and a site's boards trust their gateway and not the cloud. Neither kind takes the other's file.
 
 When a release is published, the cloud checks its signature with the public
 key, and that the version, the model, the place and the size are what the
 files say. The device makes its own check all the same, and that one decides. The
-cloud's check finds a mistake before any device is asked.
+cloud's check finds a mistake before any device is asked. It also reads which CAs the firmware trusts
+([production.md](production.md#when-the-platform-cas-key-is-stolen)).
 
 A release is never changed or replaced: another content needs another
 version. Each must be newer than those before it, with a counter at least as high.
@@ -220,8 +222,8 @@ they belong in object storage, and large images go over HTTPS.
 
 | Where | What |
 |---|---|
-| Database | Tables `release`, `release_file`, `maintenance_order`, `rollout`, `rollout_device` and `rollout_decision`. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
-| API | `GET /releases`; `GET` and `POST /rollouts`, `POST /rollouts/{id}/continue` and `/end`; `GET` and `POST /devices/{serial}/orders`, which lists both kinds and takes only a restart |
+| Database | Tables `release`, `release_file`, `ca`, `firmware_ca`, `maintenance_order`, `rollout`, `rollout_device` and `rollout_decision`. The right `can_maintain`. A user for publishing. **An existing installation must be reset** |
+| API | `GET /releases`; `GET /cas` and `GET /cas/{sha256}/devices`, who trusts which CA; `GET` and `POST /rollouts`, `POST /rollouts/{id}/continue` and `/end`; `GET` and `POST /devices/{serial}/orders`, which lists both kinds and takes only a restart |
 | Page | Releases and rollouts, and each device's version and last update |
 | Commands | `./demo.sh release 1.1.0`, and with `--broken` one that doesn't start, to show the way back |
 | Documents | Requirements, architecture, data model, duties, licences (QEMU is GPL) and production |

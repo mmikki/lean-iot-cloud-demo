@@ -23,7 +23,7 @@ each product, and this page lists the questions.
 | The web pages and roles | **Replace** with your own operations tools and sign-on |
 | The demo factory | **Never use.** Real device keys are made in the device or its secure element, and the CA's key is kept offline or in an HSM |
 | The renewer | **Replace** with your CA's own means, such as ACME, with the CA's key in an HSM. **Keep** the short life, the new key each time and the alarm |
-| The platform's second CA | **Keep** the two in every device from the start. The second one's key belongs in another HSM, or offline, at another place than the first and with other people |
+| The platform's spare CA | **Keep** the two in every device from the start. The second one's key belongs in another HSM, or offline, at another place than the first and with other people |
 
 ### When the platform CA's key is stolen
 
@@ -33,18 +33,30 @@ as the devices take whatever that CA signs. Two steps do:
 1. **The cloud moves to the second CA,** which the devices trust already: `./demo.sh switch-ca`. The broker and the worker
    start again with new certificates, and every connection ends, also the thief's. From then on neither accepts anything from the first CA.
    There is no way back to it.
-2. **An update takes the first CA out of the devices,** and gives them a new spare. **Only this ends the danger for the devices, and the
-   demo can't show it yet.** Since its release 0.12.0 the client's reference firmware can have its CAs in its signed image. The demo's
-   releases don't name any yet, so its boards still read them from their settings, which a signed update doesn't change.
+2. **An update takes the first CA out of the devices,** and gives them a new spare. **Only this ends the danger for the devices.**
+   `./demo.sh release 2.0.0 --security-fix` makes it, and a rollout on the page Firmware brings it to the boards. The maker takes
+   the CAs from the factory: the one in use and the spare. Nobody types them, and it refuses such a release without
+   `--security-fix`, as an older version would bring the stolen CA back.
 
-For the second step, a product needs this from its first version on:
+**The page Firmware says who still trusts the stolen CA,** who doesn't, and for whom it can't tell. Look at the last ones too:
+
+- **A device that stays away** may be held by a false cloud. It can delay the update, but can't install one of its own, as the device
+  checks the maker's signature.
+- **The demo's Linux devices, its gateway and `MODEL-0001` have their CAs in files.** No version tells of them and no update reaches
+  them, so they go on trusting the stolen CA. In a product those files belong in the read-only, signed part of the system.
+- **It is the device's own word.** One that has been taken over can say any version.
+
+What a product needs for this, from its first version on:
 
 - **The CAs are part of the signed image,** and nothing outside it can add another. Then the version in a device's
-  registration tells which CAs it trusts. Write them down for each release.
-- **The older version can't come back,** as it would bring the stolen CA back with it: `--security-fix`, in the demo's releases.
-- **The first step comes first,** on every node. A device without the first CA refuses a cloud that still uses it, and can't be reached any more.
-- **Look also for those that don't report the new version.** One that a false cloud holds is just absent. That cloud can delay the
-  update, but can't install one of its own, as the device checks the maker's signature.
+  registration tells which CAs it trusts. The demo reads them out of each signed file before it takes it, and refuses one that
+  doesn't trust the cloud's present CA, still trusts a stolen one, or trusts one that nobody knows.
+- **The first step comes first,** on every node. A device without the first CA refuses a cloud that still uses it. With this firmware
+  it goes back by itself, as it can't confirm an update without its cloud.
+- **Devices that trust others need their own firmware.** A site's boards know their gateway's CA only. So each release has files for
+  them too, and a board refuses the other kind's.
+
+**The demo shows one theft.** The switch makes a third CA, the new spare, but nothing goes over to that one.
 
 **The gateways' CA has no second one in the demo.** The boards at a site trust it alone. Whoever has its key can pose as the gateway to
 them, and as a gateway to the cloud.

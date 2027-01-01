@@ -12,10 +12,12 @@ def test_releases_are_listed_with_what_they_do_to_older_ones(cloud):
     assert [(r["version"], r["counter"], r["shuts_out_older"]) for r in releases] == \
         [("1.3.0", 1, True), ("1.2.0", 0, False), ("1.1.0", 0, False)]
     for r in releases:
-        assert r["model"] == "demo-firmware"
+        # One file for each kind of board, as they trust others, and place in the flash.
+        assert [(f["model"], f["place"]) for f in r["files"]] == [
+            (m, p) for m in ("demo-firmware", "demo-site-firmware") for p in "AB"]
         for f in r["files"]:
-            content = cloud.one("SELECT content FROM platform.release_file WHERE (version, place) = (%s, %s)",
-                                r["version"], f["place"])
+            content = cloud.one("SELECT content FROM platform.release_file WHERE (version, model, place) = (%s, %s, %s)",
+                                r["version"], f["model"], f["place"])
             assert (len(content), hashlib.sha256(content).hexdigest()) == (f["size"], f["sha256"])
     # Not by the API: it gives the newest 200 lines at most, and the other tests write there at the same time.
     added = cloud.db.execute("SELECT detail->>'version' FROM platform.audit WHERE action = 'release_added' "

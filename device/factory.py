@@ -10,6 +10,8 @@ Each directory under /out is a volume of its own, for one part alone:
   ca       three CAs' keys, for the tests' extra devices; nothing else mounts it
   second-ca  the platform's second CA with its key, for the day when the first one's is stolen. Nothing else mounts it; a
            real one is far from the first, and offline
+  third-ca   the next spare with its key, made when the cloud goes over to the second. Nothing else mounts it
+  cas      who the boards' firmware shall trust: the CAs' certificates and no key, for the maker and the publisher
   db       PostgreSQL's administrator's password
   setup    what db/setup.py needs: all database passwords, the operators', the devices' names
   emqx     the devices' CAs, the broker's database password, the worker's API key
@@ -51,7 +53,8 @@ MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
          "boards": 10007, "publisher": 10008, "gateway": 10010, "site-broker": 10011, "site-program": 10012,
-         "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012, "ca": 0, "second-ca": 0}
+         "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012,
+         "ca": 0, "second-ca": 0, "third-ca": 0, "cas": 0}
 PEM = ser.Encoding.PEM
 # The firmware's network stack looks up no name without a dot, so the broker has one with.
 SERVER_NAMES = ("emqx", "emqx.internal")
@@ -204,8 +207,38 @@ def switch_ca() -> None:
     if not (OUT / "ca/done").exists() or not all((OUT / f"second-ca/platform.{f}").exists() for f in ("key", "pem")):
         raise SystemExit("factory: this installation has no second CA. Nothing was changed")
     write(OUT / "ca/switched", "")
+    cas_in_use()
     for_the_renewer()
     print("factory: the platform's second CA is in use")
+
+
+def belong_together(key: bytes, cert: x509.Certificate) -> bool:
+    return ser.load_pem_private_key(key, None).public_key() == cert.public_key()
+
+
+def cas_in_use() -> None:
+    """Who the boards shall trust, by the same decision: the CA that is in use and a spare, and never a stolen one. The maker
+    puts them in each release (maker.py), and the cloud finds them there again (demo/publish.py)."""
+    switched = (OUT / "ca/switched").exists()
+    if switched:
+        third = OUT / "third-ca/platform.key", OUT / "third-ca/platform.pem"
+        if not all(f.exists() for f in third) or not belong_together(
+                third[0].read_bytes(), x509.load_pem_x509_certificate(third[1].read_bytes())):
+            for f in third:
+                f.unlink(missing_ok=True)
+            write_pair(third[0].parent, "platform", *new_ca("Demo platform CA 3"))
+    platform = [("ca", "in use"), ("second-ca", "spare")]
+    if switched:
+        platform = [("ca", "stolen"), ("second-ca", "in use"), ("third-ca", "spare")]
+    cas = []
+    for serves, where, state in [*(("platform", OUT / d / "platform.pem", state) for d, state in platform),
+                                 ("gateways", OUT / "ca/gateways.pem", "in use")]:
+        cert = x509.load_pem_x509_certificate(where.read_bytes())
+        name = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
+        cas.append({"name": name, "serves": serves, "state": state, "sha256": cert.fingerprint(hashes.SHA256()).hex(),
+                    "pem": cert.public_bytes(PEM).decode()})
+    write(OUT / "cas/cas.new", json.dumps(cas), 0o444)      # whole or not at all
+    (OUT / "cas/cas.new").replace(OUT / "cas/cas.json")
 
 
 def for_the_renewer() -> None:
@@ -226,9 +259,10 @@ def for_the_renewer() -> None:
 
 def main() -> None:
     if (OUT / "ca/done").exists():
-        if not (OUT / "ca/gateways.key").exists() or not (OUT / "second-ca/platform.key").exists():
-            raise SystemExit("factory: this installation is from before the site's gateway or the second CA. Its keys and data "
-                             "don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
+        if not (OUT / "cas/cas.json").exists():
+            raise SystemExit("factory: this installation is from before the boards' CAs were in their firmware. Its keys "
+                             "and data don't fit this version: ./demo.sh reset deletes them, then ./demo.sh up")
+        cas_in_use()
         if RENEWED:
             for_the_renewer()
         print("factory: this installation has its keys already")
@@ -293,6 +327,7 @@ def main() -> None:
     for d, uid in OWNER.items():
         for f in ((OUT / d), *(OUT / d).rglob("*")):
             os.chown(f, uid, uid)
+    cas_in_use()
     if RENEWED:
         for_the_renewer()
     write(OUT / "ca/done", "")

@@ -66,6 +66,8 @@ running() { compose exec -T "$1" true >/dev/null 2>&1; }
 # podman-compose leaves them, and with them the addresses they were made with.
 networks() { [ $engine != podman ] || podman network rm "${project}_inside" "${project}_site" "${project}_web" >/dev/null 2>&1 || true; }
 
+publish() { compose --profile once run --rm --no-deps -T publish python -m demo.publish "$1"; }
+
 renewer() { compose run --rm --no-deps -T renewer python3 /usr/local/lib/demo/renewer.py "$1"; }
 
 # Those that are missing; with the word "all", every one again.
@@ -100,6 +102,7 @@ up)
     }
     waits "The database" 60 compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres -d demo
     compose --profile once run --rm --no-deps -T setup
+    publish --cas
     words=$(passwords)      # before the parts start: nothing joins their network once they run
     compose up -d
     waits "Every part" 90 healthy
@@ -112,7 +115,7 @@ break | repair) compose exec -T devices python3 /usr/local/lib/demo/run_devices.
 release)
     shift
     compose --profile once run --rm --no-deps -T maker release "$@"
-    compose --profile once run --rm --no-deps -T publish python -m demo.publish "$1"
+    publish "$1"
     ;;
 renew)
     renewer now
@@ -135,10 +138,13 @@ switch-ca)
     waits "The broker" 90 compose exec -T emqx /opt/emqx/bin/emqx ctl status
     compose start worker >/dev/null
     waits "The worker" 30 running worker
+    publish --cas
     echo "The broker and the worker have certificates of the second CA, and trust no other. The devices come back by"
     echo "themselves, usually within a minute, and at the latest after about ten."
     echo "BUT THEY STILL TRUST THE FIRST CA: whoever has its key can pose as the cloud to them until an update takes it"
-    echo "out of them, which this demo can't show yet: docs/production.md, section 1."
+    echo "out of them. Make it now, with a new version, and roll it out on the page Firmware, which also says who still trusts it:"
+    echo "  ./demo.sh release 2.0.0 --security-fix"
+    echo "It reaches the boards only: docs/production.md, section 1."
     ;;
 logs) shift; compose logs "$@" ;;
 down) compose --profile once down; networks ;;

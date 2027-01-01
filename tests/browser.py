@@ -23,6 +23,18 @@ def sign_in(page, name):
     expect(page.get_by_role("heading", name="Devices", level=1)).to_be_visible()
 
 
+def after_theft(operator) -> None:
+    """browser.py stolen: what the page says when one board has the release without the stolen CA (system/drop_ca.py)."""
+    operator.get_by_role("link", name="Firmware").click()
+    who = operator.locator("[data-stolen]")
+    expect(who).to_contain_text("Still trust the stolen CA: ")
+    for serial, times in (("FW-0002", 1), ("FW-0003", 1), ("FW-0001", 0)):
+        expect(who.locator("p").first.get_by_role("link", name=serial)).to_have_count(times)
+    expect(who.locator("p").last.get_by_role("link", name="DEMO-0001")).to_have_count(1)
+    expect(operator.locator("tr", has_text="Demo platform CA").filter(has_text="Stolen")).to_have_count(1)
+    operator.screenshot(path=SHOTS / "stolen.png", full_page=True)
+
+
 def main() -> None:
     wrong = []
     with sync_playwright() as p:
@@ -35,6 +47,9 @@ def main() -> None:
                     if m.type == "error" and not re.search("401|409|429", m.text) else None)
             sign_in(page, name)
             return page
+        if sys.argv[1:] == ["stolen"]:
+            after_theft(session("operator"))
+            return ended(wrong)
         releaser, operator = session("releaser"), session("operator", color_scheme="dark")
 
         # The warning is on every page, and leads to production.md (DEMO-2).
@@ -175,12 +190,17 @@ def main() -> None:
         expect(releaser.locator("main")).to_contain_text("1.3.0")
         expect(releaser.locator("tr", has_text="1.3.0")).to_contain_text("Shut out for good")
         expect(releaser.locator("tr", has_text="1.1.0")).to_contain_text("Stay as a rescue")
-        releaser.screenshot(path=SHOTS / "firmware.png")
+        expect(releaser.locator("tr", has_text="Demo platform CA 2")).to_contain_text("The cloud")
+        releaser.screenshot(path=SHOTS / "firmware.png", full_page=True)
         releaser.get_by_role("link", name="Audit").click()
         expect(releaser.locator("main")).to_contain_text("release done")
         releaser.get_by_role("button", name="Sign out").click()
         expect(releaser.get_by_role("heading", name="Sign in")).to_be_visible()
         browser.close()
+    ended(wrong)
+
+
+def ended(wrong) -> None:
     if wrong:
         sys.exit("The browser's errors:\n" + "\n".join(wrong))
     print("browser: passed")

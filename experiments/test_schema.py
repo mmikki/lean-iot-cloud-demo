@@ -776,3 +776,10 @@ def test_the_database_itself_writes_it_in_the_audit(as_role):
     as_role("demo_web", LIFT, "rita")
     assert as_role("postgres", "SELECT actor, action, detail->>'reason' FROM platform.audit ORDER BY id") == [
         ("olli", "fleet_held", "x"), ("rita", "fleet_lifted", "y")]
+
+
+def test_only_the_worker_counts_restarts(as_role):
+    restart = "INSERT INTO platform.restart (serial, reason, n) VALUES ('SN-9', 'fault', 1)"
+    with pytest.raises(errors.InsufficientPrivilege):
+        as_role("demo_web", restart)
+    assert as_role("demo_worker", restart) == 1

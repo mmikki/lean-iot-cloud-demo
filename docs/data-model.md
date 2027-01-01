@@ -72,7 +72,7 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `fleet_hold`, each time that the whole fleet was held; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
-who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `restart`, the devices' starts, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
 **When a device is quiet** ([quiet.py](../demo/quiet.py)): it hasn't been connected for 36 hours, or it is released and connected, has
@@ -83,6 +83,31 @@ again for the same silence.
 **A device at a site** ([site.md](site.md)) comes by its site's gateway. `registration.via` of its newest registration is the way
 back to it, for everything we send. Its `online` follows the gateway's: nobody tells the cloud whether the device itself is
 connected. `device.unlisted_at` is when a list took its release back at the site, so that an older word of the site doesn't count.
+
+### Restarts
+
+[restarts.py](../demo/restarts.py) counts them. A device says at each registration why it started last, also when it only lost its
+connection. So a start is counted when one of these shows it, and once:
+
+| What shows it | Which devices |
+|---|---|
+| Its number of starts, `boot.count`, has grown | Those that count them. Also finds those that never got as far as to register |
+| `monitor` has changed: it restarted itself, as nobody had answered it for days. Here this is the reason `silence` | The client's reference applications |
+| `boot.reason` is another than before | All that know it |
+| Its health report's `uptime_s` is too small for it to have gone on | Those with the health report, and no number of starts |
+
+`watchdog`, `fault` and `silence` are the faulty ones: nobody asked for them. Three from one device in a day are the alarm `restarts`. More
+than 10 devices with one in a day are `many_restarts`: a bad version, or a cloud that didn't answer. A site counts as one device there, as we
+have only its gateway's word.
+
+**What it can't see:**
+
+- **Two starts for the same reason** of a device that doesn't count them and has no health report.
+- **A new version that hangs at once,** on the emulated boards: it can't note anything, so the old one comes back and says `reset`. The
+  update's result `went_back` tells it, and stops the rollout.
+
+All of it is the device's own word, so more than 10 devices in hostile hands can raise the fleet's alarm, and so stop a rollout until somebody
+continues it.
 
 ## 3. A device's access
 
@@ -260,6 +285,7 @@ each 10 minutes, and drops one too many without an answer. So the cloud refuses 
 |---|---|
 | Readings | 7 days, a setting |
 | Registrations | The newest 20 for each device |
+| Restarts | 1 day, and at most the newest 100 rows for each device |
 | Answered and expired commands, closed alarms | 30 days |
 | Finished batches | 1 year |
 | Finished rollouts with their orders, and finished restarts | 1 year |

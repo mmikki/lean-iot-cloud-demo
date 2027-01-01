@@ -122,7 +122,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | TEL-2 | M | 1 | Telemetry has its own tables and its own code interface, so an integrator can send it elsewhere without touching the platform's part. |
 | TEL-3 | M | 1 | Telemetry is deleted after a set time, 7 days by default. |
 
-### The health report
+### The health report and restarts
 
 | ID | | Step | Requirement |
 |---|---|---|---|
@@ -130,6 +130,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | HLT-2 | M | 4 | A device that is connected and does no work, one that reports a problem, and one that stops reporting each raise an alarm. A person closes it. |
 | HLT-3 | M | 4 | A report from a newer device, with names we don't know, is taken. A known one must be right. |
 | HLT-4 | M | 4 | A command makes a device ill and well again. What is simulated says so. |
+| HLT-5 | M | 4 | Each restart that a device tells of is counted once. Several in a day that nobody asked for raise an alarm, and many devices with them raise one about the fleet. The page shows them by reason and version. |
 
 ### Configuration
 

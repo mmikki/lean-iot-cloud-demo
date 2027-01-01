@@ -206,6 +206,7 @@ def tidy(db: psycopg.Connection) -> None:
     db.execute("DELETE FROM platform.maintenance_order WHERE rollout IS NULL AND finished_at < now() - interval '1 year'")
     db.execute("DELETE FROM platform.alarm WHERE closed_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.presence WHERE at < now() - interval '1 day'")
+    db.execute("DELETE FROM platform.restart WHERE at < now() - interval '1 day'")
 
 
 def secret(name: str) -> str:

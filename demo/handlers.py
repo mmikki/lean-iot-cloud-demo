@@ -27,6 +27,7 @@ from .fleet import HELD, WHY
 from .health import Health, configured
 from .maintenance import Orders, piece
 from .quiet import Quiet
+from .restarts import Restarts
 from .rollout import Rollouts
 from .sites import Sites
 from .telemetry import TelemetrySink, readings
@@ -79,7 +80,8 @@ def audit(db: Connection, actor: str, action: str, serial: str | None, **detail)
 class Handlers:
     def __init__(self, db: Connection, sink: TelemetrySink, now=lambda: dt.datetime.now(dt.UTC)):
         self.db, self.sink, self.now = db, sink, now
-        self.health = Health(db, alarm, self._health_interval)
+        self.restarts = Restarts(db, alarm)
+        self.health = Health(db, alarm, self._health_interval, self.restarts.reported)
         self.quiet, self.changes = Quiet(db, alarm), Changes(db, alarm)
         self.watch = Watch(db, alarm, audit, self.narrow)
         self.sites = Sites(db, alarm, audit, self._cloud)
@@ -174,6 +176,8 @@ class Handlers:
             alarm(self.db, serial, "serial_mismatch", what + more)
         else:
             answer, reason = "hold", "not released"     # until the word below
+        last = self.db.execute("SELECT r.id, r.body FROM platform.registration r JOIN platform.device d ON d.registration = r.id "
+                               "WHERE d.serial = %s", (serial,)).fetchone()
         row = self.db.execute(
             # The same one again gets the same answer, but not by another way: `stored` holds for one connection.
             "INSERT INTO platform.registration AS r (serial, req, body, answer, via) VALUES (%s, %s, %s, %s, %s) ON CONFLICT "
@@ -185,6 +189,8 @@ class Handlers:
                         "platform.registration WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
                         (serial, serial, KEEP_REGISTRATIONS))
         if answer != "refused":
+            if last is not None and last[0] != row[0]:      # not the same one again
+                self.restarts.registered(serial, last[1], body, via)
             if body["config"].get("model") == "recon":
                 with self._cloud(serial) as cloud:
                     cloud.registered(serial, body["config"])

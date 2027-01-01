@@ -214,6 +214,9 @@ function fleetPart() {
   });
 }
 
+// Why a device started, in its own words. The faulty ones are those that nobody asked for.
+const STARTED = { power_on: "Power on", reset: "Restarted, as ordered or by hand", brownout: "Its supply was too low", update: "An update", unknown: "It doesn't know",
+  watchdog: "Its watchdog: the software hung", fault: "A fault in its software", silence: "By itself: nobody had answered it for days" };
 function devicesPage() {
   const whole = fleetPart();
   const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Health", "Software", "Last heard", "Alarms"], devices.map((d) => [
@@ -221,10 +224,12 @@ function devicesPage() {
     access(d), connection(d), healthState(d), d.version || "", when(d.seen_at), d.alarms || "",
   ]), "No devices"));
   const open = alarms(null);
-  page("Devices", [whole, open, list], async () => {
+  const starts = part("Restarts in the last day", (rows) => table(["Why", "Version", "Times", "Devices"], rows.map((r) => [
+    state(r.faulty ? "bad" : "", STARTED[r.reason]), r.version || el("span", { class: "quiet" }, "not told"), r.restarts, r.devices]), "None that we know of"));
+  page("Devices", [whole, open, list, starts], async () => {
     whole.show(fleet);
-    const [d, a] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/alarms")]);
-    list.show(d); open.show(a);
+    const [d, a, s] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/alarms"), api("GET", "/restarts")]);
+    list.show(d); open.show(a); starts.show(s);
   });
 }
 

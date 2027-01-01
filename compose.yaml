@@ -94,6 +94,8 @@ services:
     environment:
       POSTGRES_DB: demo
       POSTGRES_PASSWORD_FILE: /run/secrets/admin-password
+    # Without compiling queries: that took up to a second, and each of ours runs for milliseconds.
+    command: [postgres, -c, jit=off]
     volumes: [db-secrets:/run/secrets:ro, db-data:/var/lib/postgresql]
     networks: { inside: { ipv4_address: "${DEMO_NET:-10.213.77}.10", mac_address: "02:00:00:00:00:10" } }
     healthcheck: { test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, postgres, -d, demo], interval: 2s, retries: 30 }

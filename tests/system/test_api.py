@@ -76,3 +76,8 @@ def test_alarms_are_closed_by_somebody(cloud):
     assert cloud.releaser("POST", f"/alarms/{a['id']}/close")[0] == 403
     assert cloud.operator("POST", f"/alarms/{a['id']}/close")[1]["closed_by"] == "operator"
     assert not cloud.alarms("T-ALARM-1")
+
+
+def test_the_database_compiles_no_query(cloud):
+    """It took most of a second for a query of a few milliseconds, which the page Firmware asks for every two seconds."""
+    assert cloud.one("SHOW jit") == "off"

@@ -216,6 +216,7 @@ def main() -> None:
         maintainer.get_by_role("link", name="Firmware").click()
         maintainer.get_by_label("Version").select_option("1.2.0")
         maintainer.get_by_label("FW-0003").check()
+        expect(maintainer.get_by_label("Minutes to wait after them")).to_have_value("10")
         maintainer.get_by_role("button", name="Start").click()
         rollout = maintainer.locator("[data-rollout]").first
         expect(rollout).to_contain_text("FW-0003 went back", timeout=90000)

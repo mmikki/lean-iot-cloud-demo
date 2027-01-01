@@ -64,8 +64,10 @@ def database_away(e: Exception) -> bool:
 
 
 def alarm(db: Connection, serial: str, kind: str, detail: str) -> None:
+    """One open for each device and kind, counted. One that was over, and that nobody has closed yet, begins anew."""
     db.execute("INSERT INTO platform.alarm (serial, kind, detail) VALUES (%s, %s, %s) ON CONFLICT (serial, kind) "
                "WHERE closed_at IS NULL DO UPDATE SET count = platform.alarm.count + 1, last_at = now(), "
+               "began_at = CASE WHEN starts_with(platform.alarm.detail, 'Over, ') THEN now() ELSE platform.alarm.began_at END, "
                "detail = excluded.detail", (serial, kind, detail[:500]))
 
 

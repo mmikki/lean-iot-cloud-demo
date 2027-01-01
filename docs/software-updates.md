@@ -107,16 +107,20 @@ page says it, and the maintainer must confirm it for that release.
 way to do it, and it is the careful one.
 
 The maintainer chooses a release, the devices, and how many go first: 1 by
-default. After them, at most 10 are under way at a time.
+default. Then the rollout waits, 10 minutes by default, for the first ones to show what is wrong with
+the version. After that, at most 10 are under way at a time.
 
 ```mermaid
 stateDiagram-v2
     [*] --> First: ordered
-    First --> Rest: every first device says installed
-    First --> Stopped: anything else
+    First --> Watching: every first device says installed
+    First --> Stopped: anything else, or an alarm
+    Watching --> Rest: the wait is over
+    Watching --> Stopped: an alarm
     Rest --> Done: every device says installed
-    Rest --> Stopped: anything else
-    Stopped --> Rest: a maintainer continues
+    Rest --> Stopped: anything else, or an alarm
+    Stopped --> First: a maintainer continues, before the rest began
+    Stopped --> Rest: a maintainer continues, after that
     Stopped --> Ended: a maintainer ends it
 ```
 
@@ -125,13 +129,36 @@ stateDiagram-v2
 - **Stopping means that no new orders are sent.** One that a device has
   already been sent can't be called back, and the page shows which those are. Orders
   still waiting for their device are taken back.
-- **Stopping raises an alarm,** on the device that caused it, with its result.
-- **Continuing leaves the failed devices as they are,** and goes on with the others.
+- **Stopping raises an alarm,** on the device that caused it, with its result. If an alarm about many devices
+  stopped it, there is no second one.
+- **Continuing leaves the failed devices as they are,** and goes on with the others. If the rest hadn't begun yet, those left of the
+  first ones are watched again, for the whole wait.
 - **It runs in somebody's name:** whoever ordered it, or continued it last. If they lose
   the right, it stops at the next order.
 - **A device that already runs the version, or a newer one, is passed by.**
 - **A maintainer may start 3 in an hour, and a device gets 3 updates in 18 hours.** One more is refused, and a rollout
   that comes to such a device stops: [the limits](data-model.md#how-much-may-be-sent-down).
+
+### When an alarm stops it
+
+A version can install well and do harm afterwards. So the rollout also stops, as long as it has a device left to spare, on:
+
+- **A new alarm on a device that runs the version because of this rollout,** of any kind, also if somebody has closed it since. A device
+  counts from its trial on.
+- **A new alarm about many devices at once,** such as many gone quiet. Not the one about the cloud's own certificates.
+
+What doesn't count: an alarm that was open before the update, unless it was over and came back, and anything on a device that hasn't got the
+version yet. Whoever continues has seen the alarm, and leaves that device out. **So one bad device, or one in hostile hands, can stop a
+rollout only once.**
+
+**What it can't see:**
+
+- **A fault that takes longer than the wait.** 10 minutes suit a demonstration. A real fleet needs hours or days, and the API takes up to
+  7 days. A wait of 0 turns only the waiting off.
+- **A device that falls silent.** That is an alarm only after 36 hours, so the wait must be longer than that to catch it.
+- **A new problem under an old alarm.** There is one open alarm of a kind for each device. If a device had an open alarm `problem`
+  before the update, another problem only adds to it. So look at the open alarms before you begin.
+- **Alarms on the devices behind a gateway** that was updated.
 
 ### One device's order
 
@@ -214,7 +241,7 @@ they belong in object storage, and large images go over HTTPS.
 | Someone steals the maintainer's password | The same, through the page, with a record of it in the audit |
 | A device asks for another device's release | No answer |
 | A device lies about its result | The cloud believes it. A device that has been taken over can always say `installed` |
-| A bad version | It stops at the first device, unless the fault shows only later |
+| A bad version | It stops at the first device. If it installs and then raises an alarm, it stops too, [with limits](#when-an-alarm-stops-it) |
 | The worker or the broker stops during the reading | The device asks again, for up to an hour |
 | Someone steals the signing key | They can sign for every device. The boot loader has a second public key, so updates can move to a spare. It can't shut the stolen one out. In the demo both keys are on the same computer. In production they are in an HSM, apart |
 
@@ -229,7 +256,7 @@ they belong in object storage, and large images go over HTTPS.
 | Documents | Requirements, architecture, data model, duties, licences (QEMU is GPL) and production |
 
 **The tests,** with the real firmware: an update in service and one while held, a
-version that goes back and stops its rollout, a refused release, and the worker
+version that goes back and stops its rollout, a board that raises an alarm after its update and spares the next, a refused release, and the worker
 stopped halfway. With a device simulated by the test, which takes
 seconds: every result, silence, lost orders, requests for pieces from the wrong device or with
 hostile content, and each right.

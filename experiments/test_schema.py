@@ -213,6 +213,19 @@ def test_only_one_who_maintains_may_start_or_continue_a_rollout(as_role):
     assert as_role("demo_web", decide, "mia") == 1
 
 
+def test_who_continues_a_rollout_from_its_beginning_runs_it(as_role):
+    """The one way to run another's rollout that hasn't got past its first devices."""
+    as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
+    as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")
+    with pytest.raises(errors.CheckViolation):
+        as_role("demo_worker", "UPDATE platform.rollout SET run_by = 'olli'")
+    assert as_role("demo_worker", "UPDATE platform.rollout SET run_by = 'olli', continued_at = now()") == 1
+    for column in ("continued_at", "watched_from", "rest_from"):        # the worker's alone
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_web", "INSERT INTO platform.rollout (version, first, at_once, order_lasts, created_by, run_by, "
+                    f"{column}) VALUES ('1.1.0', 1, 1, '1 min', 'mia', 'mia', now())")
+
+
 def test_the_web_part_can_order_no_update_but_by_a_rollout(as_role):
     as_role("demo_publisher", "INSERT INTO platform.release (version, counter) VALUES ('1.1.0', 0)")
     as_role("demo_web", ROLLOUT, "1.1.0", False, "mia", "mia")

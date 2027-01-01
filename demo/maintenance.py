@@ -85,10 +85,11 @@ class Orders:
         before = ("sent", "taken", "trial") if state in OPEN else ("sent", "taken", "trial", "expired", "no_word") + (
             ("installed",) if state == "went_back" else ())
         row = self.db.execute(
-            "UPDATE platform.maintenance_order SET state = %s, finished_at = CASE WHEN %s THEN NULL ELSE now() END "
+            "UPDATE platform.maintenance_order SET state = %s, finished_at = CASE WHEN %s THEN NULL ELSE now() END, "
+            "runs_from = CASE WHEN %s THEN coalesce(runs_from, now()) ELSE runs_from END "
             "WHERE id = %s AND serial = %s AND kind = %s AND state <> %s AND state = ANY(%s) RETURNING version, again_for, "
-            "(SELECT r.state IN ('first', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
-            (state, state in OPEN, ident, serial, kind, state, list(before))).fetchone()
+            "(SELECT r.state IN ('first', 'watching', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
+            (state, state in OPEN, state in ("trial", "installed"), ident, serial, kind, state, list(before))).fetchone()
         if row is None:
             return
         version, again_for, rolling = row
@@ -123,7 +124,7 @@ class Orders:
                     "UPDATE platform.maintenance_order SET state = 'no_word', finished_at = now() "
                     "WHERE state IN ('sent', 'taken', 'trial') AND sent_at < now() - make_interval(secs => "
                     "CASE kind WHEN 'update' THEN %s ELSE %s END) RETURNING id, serial, kind, version, "
-                    "(SELECT r.state IN ('first', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
+                    "(SELECT r.state IN ('first', 'watching', 'rest') FROM platform.rollout r WHERE r.id = rollout)",
                     (LIMIT_S["update"], LIMIT_S["restart"])).fetchall():
                 self.audit(self.db, "worker", f"{kind}_no_word", serial, order=ident.hex)
                 if not rolling:
@@ -135,7 +136,7 @@ class Orders:
                 "WHERE d.serial = o.serial AND p.name = o.created_by AND p.can_maintain AND o.state IN ('waiting', 'sent') "
                 "AND o.next_try_at <= now() AND o.expires_at > now() AND d.online AND d.access <> 'blocked' "
                 "AND r.answer IN ('stored', 'hold') AND (o.rollout IS NULL OR EXISTS (SELECT 1 FROM platform.rollout x "
-                "WHERE x.id = o.rollout AND x.state IN ('first', 'rest'))) "
+                "WHERE x.id = o.rollout AND x.state IN ('first', 'watching', 'rest'))) "
                 "RETURNING o.id, o.kind, o.serial, o.version, extract(epoch FROM o.expires_at - now())",
                 (ORDER_RETRY_S,)).fetchall()
         return [(f"c2d/{serial}/maint", json.dumps({"op": kind, "id": ident.hex} | ({"version": version} if version else {}),

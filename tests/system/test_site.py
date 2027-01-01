@@ -49,6 +49,24 @@ def test_a_board_does_everything_through_its_site(cloud):
     assert ways == [(GATEWAY,)] and not cloud.alarms(ONE)
 
 
+def test_a_real_board_that_raises_an_alarm_after_its_update_spares_the_next(cloud):
+    """ONE has installed the version, and everything looks well. Then it refuses a change that we send it."""
+    until(lambda: any(r["version"] == "1.3.0" for r in cloud.operator("GET", "/releases")[1]), timeout=60)
+    r = cloud.roll_out("1.3.0", ONE, TWO, wait_s=600, no_way_back=True)
+    until(lambda: cloud.rollout(r)["state"] == "watching", timeout=120)
+    assert seen(cloud, ONE)["version"] == "1.3.0"
+    was = cloud.domain(ONE)["content"]
+    assert cloud.configure(ONE, {"enabled": "yes"}) == ("done", None)
+    got = until(lambda: (x := cloud.rollout(r))["state"] == "stopped" and x, timeout=30)
+    assert ONE in got["why"] and "config rejected" in got["why"]
+    assert [d["order"] for d in got["devices"]] == ["installed", None] and not cloud.orders(TWO)
+    assert cloud.maintainer("POST", f"/rollouts/{r}/end")[0] == 202
+    # As it was, for the tests after this.
+    assert cloud.operator.ask("POST", f"/devices/{ONE}/config/telemetry/resolve", {
+        "how": "replace", "reported": cloud.domain(ONE)["reported"], "content": was}) == ("done", None)
+    until(lambda: cloud.domain(ONE)["status"] == "ok", timeout=20)
+
+
 def test_a_board_that_is_held_comes_again_and_is_quiet(cloud):
     cloud.released(TWO)
     until(lambda: readings(cloud, TWO) > 0, timeout=30)

@@ -40,6 +40,7 @@ passwords. Every key and password is made new for your installation.
    reads the firmware, restarts on trial and confirms itself, in less than half a minute.
 6. Run `./demo.sh release 1.2.0 --broken`. Under **Firmware**, start a rollout of it to `FW-0001` and `FW-0002`,
    one of them first. That one goes back to 1.1.0, the rollout stops, and the other one never gets the bad version.
+   A version that installs and then raises an alarm stops it too: after the first ones it waits 10 minutes, or as long as you say.
    **End** it, make 1.3.0 without `--broken`, and roll that out to all three. A fourth rollout within the hour is refused, and is an alarm:
    [how much may be sent down](docs/data-model.md#how-much-may-be-sent-down).
 7. See a device that is **connected and does nothing**. Release `DEMO-0002`, and as the operator set

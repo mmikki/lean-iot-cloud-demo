@@ -62,7 +62,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health quiet real_device emulated_device releases_listed update orders registration_commands sending access batches watch sites site untrusted configuration changes api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health real_device emulated_device releases_listed update orders registration_commands sending access batches watch sites site untrusted configuration changes api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -118,7 +118,8 @@ late_renewal() {
     py tests/system/renewal.py -m before && renews late && py tests/system/renewal.py -m late &&
         renews ./demo.sh renew && py tests/system/renewal.py -m after
 }
-start late_renewal late_renewal; finish
+# Beside it the one that raises an alarm about the whole fleet: that stops every rollout, and here none is under way.
+start late_renewal late_renewal; start quiet py tests/system/test_quiet.py; finish
 # The whole fleet is held with one switch, by the tests alone: it stops every device of the demo. Without the worker nobody tells
 # them, and they are refused. So nothing may end their connections in the next minute, see old_message below: the site's steps
 # after it leave them alone, and take longer.

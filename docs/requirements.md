@@ -160,7 +160,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | Question | Answer |
 |---|---|
 | Name | `lean-iot-cloud-demo`: "demo" in the name is itself a warning |
-| The client | A pinned release: 0.5.0 then, 0.6.0 from 2026-12-26, 0.7.0 from 2026-12-28, 0.8.0 from 2026-12-29, 0.9.0 from 2026-12-30, 0.11.0 since 2026-12-31 |
+| The client | A pinned release: 0.5.0 then, 0.6.0 from 2026-12-26, 0.7.0 from 2026-12-28, 0.8.0 from 2026-12-29, 0.9.0 from 2026-12-30, 0.11.0 from 2026-12-31, 0.12.0 since 2027-01-01 |
 | Start | A Compose file, tested with Podman |
 | Licence | Apache 2.0. It covers this code only, not EMQX |
 | Way of working | The APIs, the data model and the architecture first. Then local work until the first version is ready |

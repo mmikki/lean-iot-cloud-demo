@@ -11,6 +11,10 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- The devices run the client's release 0.12.0. A message too large for a device, sent at QoS 1, no longer keeps out the ones after
+  it over MQTT 3.1.1, and a broker can't keep a device from finding a dead connection. The demo sends neither, so you won't see a
+  difference. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`. Its emulated boards keep their
+  firmware until you roll out a new version, made with `./demo.sh release`.
 - **A second CA for the platform** ([docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen)): the devices trust
   two from the start, and nothing that runs has the second one's key. After a theft of the first one's, `./demo.sh switch-ca` moves
   the broker and the worker to the second, for good. The devices come back by themselves. They still trust the first CA until an

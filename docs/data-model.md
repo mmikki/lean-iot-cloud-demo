@@ -71,7 +71,7 @@ erDiagram
     }
 ```
 
-Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
+Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `fleet_hold`, each time that the whole fleet was held; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
 who did what; `presence`, connections and takeovers for the alarms, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
@@ -108,6 +108,16 @@ stateDiagram-v2
   device is told `hold`, and stops sending. A second later `device.access` changes for all of them, in one transaction. Then
   their connections end, a few a second. A device whose message is refused, and whose connection then ends, would stay away for
   up to 10 minutes.
+- **The whole fleet** ([fleet.py](../demo/fleet.py)) has a switch of its own, the newest row of `fleet_hold`. While it is on,
+  `broker.rules()` gives a released device a limited one's rights, from two seconds after it was asked for. In those two seconds
+  the worker tells the connected devices `hold`, so that they stop by themselves. Their connections stay up. `device.access`
+  doesn't change, so afterwards each device has what it had before. It may change meanwhile, and that counts then.
+  - Nobody gets `stored` or a command. A site's list has no released device. Each rollout stops, once: whoever continues one
+    meanwhile, such as the repair, may.
+  - After the lifting the connected ones are told `stored` a few a second, the gateways first. One that isn't connected is told
+    when it registers.
+  - **Without the worker** the hold counts, but nobody tells the devices. They go on sending, and are refused. What they send then
+    is lost, and is no alarm. One that also loses its connection within a minute of a refusal stays away for up to 10 minutes.
 - **Held without a person** ([watch.py](../demo/watch.py)): a device is a suspect if the last of `held_by_itself`,
   `shut_out_by_itself`, `release_done` and `unblock_done` in its audit is one of the first two. The audit can't be changed, so
   no other mark is needed. A batch leaves a suspect as it is.
@@ -157,6 +167,7 @@ Not only the code: a mistake in the code can't break these.
 | Only an operator with `release` can ask to move a device to a site or away from one | The same trigger. Neither the web part nor the worker can make a site |
 | A gateway always has a site, and no device at a site is called `site` | Two checks |
 | Only a release or a letting in again can be ended halfway | A check. A hold counts for all its devices from the beginning |
+| Only an operator with `operate` can hold the whole fleet, and only one with `release` can lift that. Both are in the audit | Triggers. A hold that was lifted stays so, and one is in force at a time: a unique index |
 | One open alarm for each device and kind, counted | A unique index |
 | The audit can't be changed or deleted by the worker or the web part | They have no permission to |
 | The web part can't change a device's access | It may only add a request or a batch |

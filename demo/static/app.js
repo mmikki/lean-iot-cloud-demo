@@ -8,6 +8,7 @@ const main = document.getElementById("main");
 const MOST_POINTS = 300;
 let session = null;
 let timer = null;
+let fleet = { held: false, last: null, untold: 0 };     // the whole fleet's hold, asked for with every page
 let view = 0;       // counts the pages shown, so an answer for the one before is dropped
 
 function el(tag, attributes, ...children) {
@@ -66,8 +67,9 @@ async function ask(method, path, body, done) {
 
 const time = (t) => (t ? new Date(t).toLocaleString() : "never");
 const state = (kind, text) => el("span", { class: `state ${kind}` }, text);
-const access = (d) => state({ released: "good", limited: "warn", blocked: "bad" }[d.access],
-  { released: "Released", limited: "Held", blocked: "Shut out" }[d.access]);
+// While the whole fleet is held, `access` is what each device has again afterwards.
+const access = (d) => (fleet.held && d.access === "released" ? state("warn", "Held with the fleet")
+  : state({ released: "good", limited: "warn", blocked: "bad" }[d.access], { released: "Released", limited: "Held", blocked: "Shut out" }[d.access]));
 // Of a site's device only its gateway's connection is known: nobody tells the cloud about the device's own.
 const connection = (d) => (d.via === null ? state(d.online ? "good" : "", d.online ? "Connected" : "Not connected")
   : el("span", {}, state(d.online ? "good" : "", d.online ? "By " : "Not connected. It came by "), link(d.via)));
@@ -86,16 +88,24 @@ function part(title, draw) {
   return {
     node: el("section", {}, el("h2", {}, title), body),
     show(data) {
-      const now = JSON.stringify(data);
+      const now = JSON.stringify([data, fleet.held]);
       if (now !== last) { last = now; body.replaceChildren(...[draw(data)].flat()); }
     },
   };
+}
+async function lookAtFleet() {
+  if (session) fleet = await api("GET", "/fleet");
+  const banner = document.getElementById("fleet-banner"), f = fleet.last, now = session && fleet.held ? JSON.stringify(fleet) : "";
+  if (banner.dataset.shows === now) return;
+  banner.dataset.shows = now; banner.hidden = !now;
+  if (now) banner.replaceChildren(el("strong", {}, "The whole fleet is held."), ` ${f.reason} · by ${f.held_by}, ${time(f.held_at)}. `,
+    fleet.untold ? `${fleet.untold} connected devices haven't been told yet, and are refused. ` : "", el("a", { href: "#/" }, "Lift it"));
 }
 let refresh = async () => {};
 function page(title, parts, load) {
   const mine = ++view;
   main.replaceChildren(el("h1", {}, title), ...parts.map((p) => p.node));
-  refresh = async () => { if (mine === view) await load(); };
+  refresh = async () => { if (mine === view) { await lookAtFleet(); await load(); } };
   clearTimeout(timer);
   const again = async () => {
     if (mine !== view) return;
@@ -181,13 +191,38 @@ function health() {
   });
 }
 
+// One switch for all devices. It asks once more, as nothing on the page does more at once.
+function fleetPart() {
+  return part("The whole fleet", ({ held, last, untold }) => {
+    const reason = el("input", { placeholder: "Reason, for the audit", "aria-label": "Reason for the whole fleet", maxlength: "200", size: "30" });
+    const why = () => { if (!reason.value.trim()) { reason.focus(); throw new Error("Write a reason first"); } return reason.value.trim(); };
+    if (held) {
+      const pace = el("input", { type: "number", min: "1", max: "100", value: "5", "aria-label": "Devices told a second" });
+      return [el("p", {}, state("bad", "Held"), ` ${last.reason} `, el("span", { class: "quiet" }, `by ${last.held_by}, ${time(last.held_at)} · `
+        + (untold ? `${untold} connected devices haven't been told yet, and are refused` : "every connected device is told"))),
+      el("p", { class: "quiet" }, "Lifted, each device has again what it had before: one that was held or shut out stays so. Rollouts stay stopped until somebody continues them."),
+      el("div", { class: "row" }, reason, el("label", {}, "Devices told a second ", pace), el("button", { disabled: !session.can_release, onclick: doing(async () => {
+        await api("POST", "/fleet/lift", { hold: last.id, reason: why(), per_second: Number(pace.value) }); toast("The fleet goes on"); await refresh();
+      }) }, "Lift the hold"))];
+    }
+    const sure = el("div", { class: "row", hidden: true }, el("strong", {}, "Every device stops sending its readings and gets no commands."),
+      el("button", { onclick: doing(async () => { await api("POST", "/fleet/hold", { reason: why() }); toast("The whole fleet is held"); await refresh(); }) }, "Yes, hold them all"),
+      el("button", { onclick: () => { sure.hidden = true; } }, "Cancel"));
+    return [el("p", { class: "quiet" }, "Holds every device within seconds, and stops all rollouts. Settings, restarts and updates already sent still get through, but not to the devices of a site: its gateway is held too. ",
+      el("strong", {}, "It isn't an emergency stop:"), " what a device's machine does without the cloud is up to its application."),
+    el("div", { class: "row" }, reason, el("button", { disabled: !session.can_operate, onclick: doing(async () => { why(); sure.hidden = false; }) }, "Hold the whole fleet")), sure];
+  });
+}
+
 function devicesPage() {
+  const whole = fleetPart();
   const list = part("Devices", (devices) => table(["Serial number", "Access", "Connection", "Health", "Software", "Last heard", "Alarms"], devices.map((d) => [
     el("td", {}, el("a", { href: `#/device/${encodeURIComponent(d.serial)}` }, d.serial), d.expected ? null : el("span", { class: "quiet" }, " unknown to the factory")),
     access(d), connection(d), healthState(d), d.version || "", when(d.seen_at), d.alarms || "",
   ]), "No devices"));
   const open = alarms(null);
-  page("Devices", [open, list], async () => {
+  page("Devices", [whole, open, list], async () => {
+    whole.show(fleet);
     const [d, a] = await Promise.all([api("GET", "/devices?limit=200"), api("GET", "/alarms")]);
     list.show(d); open.show(a);
   });
@@ -538,6 +573,7 @@ function route() {
   document.getElementById("nav").hidden = !session;
   const who = document.getElementById("who");
   who.replaceChildren();
+  lookAtFleet().catch(() => {});        // no banner for who isn't signed in
   if (!session) return signInPage();
   who.append(`${session.name} (${[session.can_operate && "operates", session.can_release && "releases", session.can_maintain && "maintains"].filter(Boolean).join(", ")}) `,
     el("button", { onclick: doing(async () => { await api("DELETE", "/session"); session = null; route(); }) }, "Sign out"));

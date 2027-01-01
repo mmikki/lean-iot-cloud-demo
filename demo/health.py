@@ -11,6 +11,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from .contract import check_known, read_json
+from .fleet import LIFTED_AT
 
 MOST_BYTES = 2048       # the client's own limit is 1,200
 KEEP_REPORTS = 1000     # for each device: a number, as a hostile one may send any number
@@ -87,13 +88,13 @@ class Health:
         """Connected, able to report, and quiet for two intervals and more:
         something inside is broken."""
         for serial, last_s, heard in self.db.execute(
-                "SELECT d.serial, (h.body->>'interval_s')::int, greatest(h.received_at, r.received_at) "
+                f"SELECT d.serial, (h.body->>'interval_s')::int, greatest(h.received_at, r.received_at, {LIFTED_AT}) "
                 "FROM platform.device d JOIN platform.registration r ON r.id = d.registration "
                 "LEFT JOIN LATERAL (SELECT received_at, body FROM telemetry.health_report t WHERE t.serial = d.serial::text "
                 "ORDER BY id DESC LIMIT 1) h ON true WHERE d.online AND d.access <> 'blocked' AND r.answer <> 'refused' "
                 "AND d.health IS DISTINCT FROM 'silent' AND (h.body IS NOT NULL OR EXISTS (SELECT 1 FROM "
                 "platform.config_domain c WHERE c.serial = d.serial AND c.domain = 'health' AND c.reported IS NOT NULL)) "
-                "AND greatest(h.received_at, r.received_at) < now() - make_interval(secs => 2 * coalesce("
+                f"AND greatest(h.received_at, r.received_at, {LIFTED_AT}) < now() - make_interval(secs => 2 * coalesce("
                 "(h.body->>'interval_s')::int, 300) + %s)", (GRACE_S,)).fetchall():
             every = self._interval(serial, last_s)
             with self.db.transaction():

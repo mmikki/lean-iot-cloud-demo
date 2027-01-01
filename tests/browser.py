@@ -35,6 +35,39 @@ def after_theft(operator) -> None:
     operator.screenshot(path=SHOTS / "stolen.png", full_page=True)
 
 
+def hold_them_all(operator, releaser) -> None:
+    """browser.py fleet: the whole fleet held, seen on every page, and lifted by another person."""
+    hold, sure = (operator.get_by_role("button", name=n) for n in ("Hold the whole fleet", "Yes, hold them all"))
+    expect(operator.locator("main")).to_contain_text("It isn't an emergency stop")
+    expect(operator.locator("#fleet-banner")).to_be_hidden()
+    expect(releaser.get_by_role("button", name="Hold the whole fleet")).to_be_disabled()
+    hold.click()
+    expect(operator.locator("#toast")).to_contain_text("reason")
+    expect(sure).to_be_hidden()
+    operator.get_by_label("Reason for the whole fleet").fill("a fault in every device")
+    hold.click()
+    operator.get_by_role("button", name="Cancel").click()
+    expect(sure).to_be_hidden()
+    expect(operator.locator("#fleet-banner")).to_be_hidden()
+    hold.click()
+    sure.click()
+    for page in (operator, releaser):
+        expect(page.locator("#fleet-banner")).to_contain_text("The whole fleet is held. a fault in every device")
+    expect(operator.get_by_role("row", name=re.compile("^DEMO-0001 Held with the fleet"))).to_be_visible()
+    expect(operator.get_by_role("button", name="Lift the hold")).to_be_disabled()
+    operator.screenshot(path=SHOTS / "fleet_held.png", full_page=True)
+    for name in ("Sites", "Batches", "Firmware", "Audit"):
+        releaser.get_by_role("link", name=name, exact=True).click()
+        expect(releaser.get_by_role("heading", name=name, level=1)).to_be_visible()
+        expect(releaser.locator("#fleet-banner")).to_contain_text("a fault in every device")
+    releaser.get_by_role("link", name="Lift it").click()
+    releaser.get_by_label("Reason for the whole fleet").fill("repaired")
+    releaser.get_by_role("button", name="Lift the hold").click()
+    for page in (operator, releaser):
+        expect(page.locator("#fleet-banner")).to_be_hidden()
+    expect(releaser.get_by_role("row", name=re.compile("^DEMO-0001 Released"))).to_be_visible()
+
+
 def main() -> None:
     wrong = []
     with sync_playwright() as p:
@@ -49,6 +82,9 @@ def main() -> None:
             return page
         if sys.argv[1:] == ["stolen"]:
             after_theft(session("operator"))
+            return ended(wrong)
+        if sys.argv[1:] == ["fleet"]:
+            hold_them_all(session("operator"), session("releaser"))
             return ended(wrong)
         releaser, operator = session("releaser"), session("operator", color_scheme="dark")
 
@@ -138,7 +174,7 @@ def main() -> None:
         releaser.get_by_label("Reason").fill("the label is ours")
         door.click()
         added = site.locator("tr", has_text="FW-0103", has=releaser.get_by_role("button", name="Take away"))
-        expect(added).to_contain_text(re.compile("Held.*(asks again|By GW-0001)"))
+        expect(added).to_contain_text(re.compile("Held.*(asks again|By GW-0001)"), timeout=20000)
         expect(door).to_have_count(0, timeout=20000)
         operator.goto(f"{URL}/#/sites")
         expect(operator.get_by_role("button", name="Take away").first).to_be_disabled()

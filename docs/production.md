@@ -88,7 +88,7 @@ The demo is for a handful of devices. What stops it from growing:
 |---|---|
 | One broker node: when it stops, every device is offline | A cluster or a managed broker |
 | One worker | Several, sharing the messages, while each device's messages stay in order |
-| **Every publish asks the database for the rules:** the demo has EMQX's caches off, so that a hold works at once | The caches on, and a hold that clears them. Otherwise a held device keeps its rights for up to a minute |
+| **Every publish asks the database for the rules:** the demo has EMQX's caches off, so that a hold works at once | The caches on, and a hold that clears them, also the whole fleet's. Otherwise a held device keeps its rights for up to a minute |
 | **While the database is away, the broker refuses every publish:** it can't read its rules, and refuses when in doubt. See below | A standby for the database, and a broker or gateway that holds messages back until it knows the rules, instead of refusing them |
 | **Everyone reconnects at once** after an outage. Each connection costs a TLS handshake, a registration and a configuration report | Capacity for the worst minute, not the average one. Test it |
 | Every reading is a database row | See the example below |

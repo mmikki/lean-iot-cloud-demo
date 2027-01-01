@@ -92,6 +92,7 @@ what that means for production.
 | A-22 | The site has a network of its own, and its broker shares only a socket in a volume with the gateway | Nothing can be routed from the site to the cloud, whatever a program there does | One network, and rules in a firewall |
 | A-23 | A switch to the second CA is one file, written first, and all else follows from it. It restarts the broker and the worker | Whatever stops it, the next start goes on, and none goes back to the stolen CA. A renewal ends no connection, but here the thief's must end | Copying the second CA over the first, which `./demo.sh up` would undo |
 | A-24 | Whom a board trusts is in its signed firmware, so a site's boards have their own, as another model. The cloud reads the CAs out of each signed file | The version then tells who trusts a stolen CA, and only an update that the maker signed changes it. Neither kind takes the other's file | One firmware with the gateways' CA in it too: whoever stole that CA's key could then pose as the cloud to every board |
+| A-25 | The fleet's hold is one row that the broker's rules read, and no device's access changes | It counts at once for any number of devices and without the worker, and lifting it can't release one that was held for another reason | A hold on each device: slow for a large fleet, and nobody would know afterwards which to release. Or a rule in EMQX, which the database wouldn't know of |
 
 ## 3. A device's first connection
 

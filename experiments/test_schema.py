@@ -696,3 +696,70 @@ def test_nobody_counts_with_an_old_view(web):
             c.isolation_level = level
             with pytest.raises(errors.InsufficientPrivilege):
                 c.execute(*sql)
+
+
+# --- The whole fleet, held with one switch (docs/data-model.md, section 3) ---------------------
+
+HOLD = "INSERT INTO platform.fleet_hold (reason, held_by) VALUES ('x', %s)"
+LIFT = "UPDATE platform.fleet_hold SET lifted_by = %s, lift_reason = 'y', per_second = 5 WHERE lifted_at IS NULL"
+
+
+def may_publish(as_role, serial, rest="telemetry"):
+    """Whether the broker would take it: `d2c/<serial>/#` is a released device's."""
+    rules = as_role("demo_emqx", "SELECT action, topic FROM broker.rules('devices', %s)", serial)
+    return ("publish", f"d2c/{serial}/#") in rules or ("publish", f"d2c/{serial}/{rest}") in rules
+
+
+def test_who_holds_the_fleet_and_who_lifts_it(as_role):
+    for who in ("rita", "mia"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_web", HOLD, who)
+    assert as_role("demo_web", HOLD, "olli") == 1
+    for who in ("olli", "mia"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_web", LIFT, who)
+    with pytest.raises(errors.UniqueViolation):     # one at a time
+        as_role("demo_web", HOLD, "olli")
+    assert as_role("demo_web", LIFT, "rita") == 1
+    assert as_role("postgres", "SELECT lifted_at IS NOT NULL FROM platform.fleet_hold") == [(True,)]
+    assert as_role("demo_web", HOLD, "olli") == 1   # and again
+
+
+def test_a_hold_that_was_lifted_stays_so_and_nobody_rewrites_one(as_role):
+    as_role("demo_web", HOLD, "olli")
+    as_role("demo_web", LIFT, "rita")
+    with pytest.raises(errors.CheckViolation):
+        as_role("demo_web", "UPDATE platform.fleet_hold SET lift_reason = 'z', lifted_by = 'rita'")
+    for sql in ("UPDATE platform.fleet_hold SET lifted_at = NULL", "UPDATE platform.fleet_hold SET counts_from = 'infinity'",
+                "UPDATE platform.fleet_hold SET reason = 'z'", "DELETE FROM platform.fleet_hold",
+                "INSERT INTO platform.fleet_hold (reason, held_by, counts_from) VALUES ('x', 'olli', 'infinity')"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_web", sql)
+    for sql in ("UPDATE platform.fleet_hold SET lifted_by = 'rita'", "INSERT INTO platform.fleet_hold (reason, held_by) VALUES "
+                "('x', 'olli')", "DELETE FROM platform.fleet_hold"):
+        with pytest.raises(errors.InsufficientPrivilege):
+            as_role("demo_worker", sql)
+
+
+def test_the_broker_gives_nobody_a_released_devices_rights_meanwhile(as_role):
+    as_role("postgres", "INSERT INTO platform.device (serial, expected, access) VALUES ('SN-10', true, 'released'), "
+            "('SN-11', true, 'limited'), ('SN-12', true, 'blocked')")
+
+    def now():
+        return [(may_publish(as_role, s), may_publish(as_role, s, "register")) for s in ("SN-10", "SN-11", "SN-12")]
+    before = [(True, True), (False, True), (False, False)]
+    assert now() == before
+    as_role("demo_web", HOLD, "olli")
+    assert now() == before, "the devices get two seconds to be told"
+    as_role("postgres", "UPDATE platform.fleet_hold SET counts_from = now()")
+    assert now() == [(False, True), (False, True), (False, False)]
+    assert as_role("demo_emqx", "SELECT count(*) FROM broker.rules('backend', 'worker')") == [(4,)]
+    as_role("demo_web", LIFT, "rita")
+    assert now() == before
+
+
+def test_the_database_itself_writes_it_in_the_audit(as_role):
+    as_role("demo_web", HOLD, "olli")
+    as_role("demo_web", LIFT, "rita")
+    assert as_role("postgres", "SELECT actor, action, detail->>'reason' FROM platform.audit ORDER BY id") == [
+        ("olli", "fleet_held", "x"), ("rita", "fleet_lifted", "y")]

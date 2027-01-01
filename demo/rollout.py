@@ -52,14 +52,17 @@ class Rollouts:
             "WHERE p.rollout = %s ORDER BY p.position", (rollout,))]
 
     def _decide(self, decision: int) -> None:
-        rollout, what, who, may, state, version = self.db.execute(
-            "SELECT c.rollout, c.decision, c.decided_by, p.can_maintain, r.state, r.version FROM platform.rollout_decision c "
+        rollout, what, who, may, state, version, older = self.db.execute(
+            "SELECT c.rollout, c.decision, c.decided_by, p.can_maintain, r.state, r.version, "
+            "EXISTS (SELECT 1 FROM platform.fleet_hold f WHERE f.held_at >= c.decided_at) FROM platform.rollout_decision c "
             "JOIN platform.operator p ON p.name = c.decided_by JOIN platform.rollout r ON r.id = c.rollout "
             "WHERE c.id = %s", (decision,)).fetchone()
         self.db.execute("UPDATE platform.rollout_decision SET applied = true WHERE id = %s", (decision,))
         # Asked for when it was right; it may have waited while things changed.
         if not may or state not in (("stopped",) if what == "continue" else ("first", "rest", "stopped")):
             return
+        if what == "continue" and older:
+            return      # the whole fleet was held after it
         if what == "end":
             self._halt(rollout, "ended", f"ended by {who}")
         else:
@@ -77,6 +80,13 @@ class Rollouts:
                         "WHERE rollout = %s AND state = 'waiting'", (rollout,))
         self.db.execute("UPDATE platform.rollout SET state = %s, why = %s, finished_at = CASE WHEN %s = 'ended' THEN now() END "
                         "WHERE id = %s", (state, why, state, rollout))
+
+    def stop_all(self, before: dt.datetime, why: str) -> None:
+        """Those under way that were ordered before then. For the whole fleet's hold, which is no device's fault: no alarm."""
+        for rollout, version in self.db.execute("SELECT id, version FROM platform.rollout WHERE state IN ('first', 'rest') "
+                                                "AND created_at <= %s ORDER BY id FOR UPDATE", (before,)).fetchall():
+            self._halt(rollout, "stopped", why)
+            self.audit(self.db, "worker", "rollout_stopped", None, rollout=rollout, version=version, why=why)
 
     def _stop(self, rollout: int, version: str, serial: str, why: str) -> None:
         self._halt(rollout, "stopped", f"{serial} {why}")

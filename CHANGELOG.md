@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **The whole fleet is held with one button** ([docs/data-model.md](docs/data-model.md#3-a-devices-access)), on the page Devices. It counts for
+  every device within seconds, also while the worker is away, and stops every rollout. Every page says so until it is lifted, which
+  takes the right to release. Each device then has what it had before. In the API: `GET /fleet`, `POST /fleet/hold` and
+  `POST /fleet/lift`. **An existing installation must be made anew,** as the database has a new table: `./demo.sh reset`, which
+  deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **A release takes a stolen CA out of the boards** ([docs/production.md](docs/production.md#when-the-platform-cas-key-is-stolen)).
   The boards' CAs are in their signed firmware now. After `./demo.sh switch-ca`, `./demo.sh release 2.0.0 --security-fix` makes
   firmware that no longer trusts the stolen one, and a rollout brings it to the boards. The page Firmware says who still trusts it,

@@ -128,6 +128,72 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
 
+  /fleet:
+    get:
+      tags: [access]
+      operationId: getFleet
+      summary: Whether the whole fleet is held, and by whom
+      responses: &fleet
+        '200': { description: The switch, content: { application/json: { schema: { $ref: '#/components/schemas/Fleet' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /fleet/hold:
+    post:
+      tags: [access]
+      operationId: holdFleet
+      summary: Hold the whole fleet
+      description: |
+        Needs `operate`. Counts for every device two seconds after the answer,
+        also while the worker is away. Until it is lifted, no device is
+        released, whatever its own `access` says: no telemetry, and no
+        commands. Configuration, updates already sent and restarts still get
+        through, but not to a device behind a gateway: a held gateway carries
+        nothing. Every rollout stops until somebody continues it.
+
+        **It isn't an emergency stop.** What a device's machine does without
+        the cloud is up to its application.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses: &switched
+        '200': { description: The switch, content: { application/json: { schema: { $ref: '#/components/schemas/Fleet' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /fleet/lift:
+    post:
+      tags: [access]
+      operationId: liftFleet
+      summary: Let the fleet go on, as it was before
+      description: |
+        Needs `release`. Each device has its own access again: one that was
+        held or shut out stays so. The connected ones are told a few at a
+        time. Rollouts stay stopped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hold, reason]
+              additionalProperties: false
+              properties:
+                hold: { type: integer, minimum: 1, description: "The `id` of the hold that you saw. 409 if it isn't the one in force" }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+                per_second: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses: *switched
+
   /batches:
     get:
       tags: [access]
@@ -787,6 +853,30 @@ components:
         attempts: { type: integer }
         answer: { type: [object, 'null'], description: 'As the device sent it: untrusted' }
         answered_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+    Fleet:
+      type: object
+      required: [held, last, untold]
+      additionalProperties: false
+      properties:
+        held: { type: boolean }
+        untold: { type: integer, description: "Connected devices that haven't been told yet. The broker refuses what they send" }
+        last:
+          description: 'The hold in force, or the last one. null: there was none'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [id, reason, held_by, held_at, counts, lifted_by, lift_reason, lifted_at, restored_at]
+              additionalProperties: false
+              properties:
+                id: { type: integer }
+                reason: { type: string }
+                held_by: { type: string }
+                held_at: { $ref: '#/components/schemas/Time' }
+                counts: { type: boolean, description: 'The broker keeps to it. It begins 2 s after `held_at`' }
+                lifted_by: { type: [string, 'null'] }
+                lift_reason: { type: [string, 'null'] }
+                lifted_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+                restored_at: { oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }], description: 'Since when every connected device has been told of the lifting' }
     Batch:
       type: object
       required: [id, action, reason, per_second, created_by, created_at, state, ended_by, finished_at, devices]

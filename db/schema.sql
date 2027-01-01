@@ -149,6 +149,48 @@ CREATE TABLE platform.batch_device (
     UNIQUE (batch, position)
 );
 
+-- The whole fleet held with one switch (demo/fleet.py). While one of these isn't lifted, no device has a released one's rights,
+-- whatever its access says: that stays as it is, for afterwards. broker.rules() reads it, so it counts without the worker.
+CREATE TABLE platform.fleet_hold (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    reason      text NOT NULL,
+    held_by     text NOT NULL REFERENCES platform.operator,
+    held_at     timestamptz NOT NULL DEFAULT now(),
+    -- The worker tells the devices before, so that they stop by themselves, and are not refused.
+    counts_from timestamptz NOT NULL DEFAULT now() + interval '2 seconds',
+    lifted_by   text REFERENCES platform.operator,
+    lift_reason text,
+    per_second  integer CHECK (per_second > 0),         -- so many devices are told `stored` then
+    lifted_at   timestamptz,
+    rollouts_stopped boolean NOT NULL DEFAULT false,    -- once: who continues one meanwhile has a reason
+    restored_at timestamptz,                            -- all that were connected are told, or a new hold came first
+    CHECK (num_nulls(lifted_by, lift_reason, per_second, lifted_at) IN (0, 4)),
+    CHECK (restored_at IS NULL OR lifted_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX one_fleet_hold ON platform.fleet_hold ((true)) WHERE lifted_at IS NULL;
+CREATE FUNCTION platform.lift_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.lifted_at IS NOT NULL THEN
+        RAISE EXCEPTION 'this hold is lifted already' USING ERRCODE = 'check_violation';
+    END IF;
+    NEW.lifted_at := now();
+    RETURN NEW;
+END $$;
+CREATE TRIGGER lift_once BEFORE UPDATE OF lifted_by, lift_reason, per_second ON platform.fleet_hold
+    FOR EACH ROW EXECUTE FUNCTION platform.lift_once();
+-- In the audit by the database itself: the web part can't leave it out.
+CREATE FUNCTION platform.fleet_hold_in_audit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    INSERT INTO platform.audit (actor, action, detail) SELECT
+        CASE WHEN TG_OP = 'INSERT' THEN NEW.held_by ELSE NEW.lifted_by END,
+        CASE WHEN TG_OP = 'INSERT' THEN 'fleet_held' ELSE 'fleet_lifted' END,
+        jsonb_build_object('hold', NEW.id, 'reason', CASE WHEN TG_OP = 'INSERT' THEN NEW.reason ELSE NEW.lift_reason END);
+    RETURN NEW;
+END $$;
+CREATE TRIGGER in_audit AFTER INSERT OR UPDATE OF lifted_by ON platform.fleet_hold
+    FOR EACH ROW EXECUTE FUNCTION platform.fleet_hold_in_audit();
+
 CREATE TABLE platform.command (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     serial       platform.serial NOT NULL REFERENCES platform.device,
@@ -183,6 +225,10 @@ BEGIN
         asks := CASE WHEN TG_OP = 'INSERT' THEN NEW.created_by ELSE NEW.ended_by END;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
         allowed := CASE WHEN NEW.action = 'hold' THEN who.can_operate ELSE who.can_release END;
+    ELSIF TG_TABLE_NAME = 'fleet_hold' THEN
+        asks := CASE WHEN TG_OP = 'INSERT' THEN NEW.held_by ELSE NEW.lifted_by END;
+        SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
+        allowed := CASE WHEN TG_OP = 'INSERT' THEN who.can_operate ELSE who.can_release END;
     ELSIF TG_TABLE_NAME = 'rollout_decision' THEN
         asks := NEW.decided_by;
         SELECT can_operate, can_release, can_maintain INTO who FROM platform.operator WHERE name = asks;
@@ -200,6 +246,8 @@ END $$;
 CREATE TRIGGER authority BEFORE INSERT ON platform.request
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
 CREATE TRIGGER authority BEFORE INSERT OR UPDATE OF ended_by ON platform.batch
+    FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
+CREATE TRIGGER authority BEFORE INSERT OR UPDATE OF lifted_by, lift_reason, per_second ON platform.fleet_hold
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
 CREATE TRIGGER authority BEFORE INSERT ON platform.command
     FOR EACH ROW EXECUTE FUNCTION platform.check_authority();
@@ -681,13 +729,16 @@ CREATE INDEX health_report_by_device ON telemetry.health_report (serial, id DESC
 -- --- The broker's rules --------------------------------------------------------------
 -- EMQX asks this at each publish and subscription (broker/emqx.conf). What it
 -- doesn't answer is denied. `zone` is the listener's, which the client can't
--- choose: a device named 'worker' is still in the zone 'devices'.
+-- choose: a device named 'worker' is still in the zone 'devices'. While the fleet
+-- is held, a released device has a limited one's rights.
 
 CREATE FUNCTION broker.rules(zone text, name text)
 RETURNS TABLE (permission text, action text, topic text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     SELECT 'allow', r.action, r.topic
-    FROM (SELECT coalesce((SELECT d.access::text FROM platform.device d WHERE d.serial::text = $2), 'limited')) AS a(access)
+    FROM (SELECT CASE WHEN d.access = 'released' AND EXISTS (SELECT 1 FROM platform.fleet_hold f
+            WHERE f.lifted_at IS NULL AND f.counts_from <= now()) THEN 'limited' ELSE coalesce(d.access::text, 'limited') END
+        FROM (VALUES ($2)) AS n(name) LEFT JOIN platform.device d ON d.serial::text = n.name) AS a(access)
     CROSS JOIN LATERAL (VALUES
         ('limited',  'publish',   'd2c/' || $2 || '/register'),
         ('limited',  'publish',   'd2c/' || $2 || '/cfg/#'),
@@ -738,6 +789,7 @@ GRANT DELETE ON platform.registration, platform.presence, platform.command, plat
 GRANT UPDATE (state, result, finished_at) ON platform.request TO demo_worker;
 GRANT UPDATE (state, stage_at, finished_at), DELETE ON platform.batch TO demo_worker;
 GRANT UPDATE (state, result, done_at) ON platform.batch_device TO demo_worker;
+GRANT UPDATE (rollouts_stopped, restored_at) ON platform.fleet_hold TO demo_worker;
 GRANT UPDATE (state, attempts, next_try_at, answer, answered_at) ON platform.command TO demo_worker;
 GRANT UPDATE (state, why, run_by, finished_at), DELETE ON platform.rollout TO demo_worker;
 GRANT UPDATE (passed) ON platform.rollout_device TO demo_worker;
@@ -749,6 +801,7 @@ GRANT INSERT, DELETE ON telemetry.reading, telemetry.health_report TO demo_worke
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
 GRANT INSERT (action, reason, per_second, created_by), UPDATE (ended_by) ON platform.batch TO demo_web;
 GRANT INSERT (batch, serial, position) ON platform.batch_device TO demo_web;
+GRANT INSERT (reason, held_by), UPDATE (lifted_by, lift_reason, per_second) ON platform.fleet_hold TO demo_web;
 GRANT INSERT (serial, body, created_by, expires_at) ON platform.command TO demo_web;
 -- Restarts only: an update is a rollout, and its orders are the worker's.
 GRANT INSERT (kind, serial, created_by, expires_at) ON platform.maintenance_order TO demo_web;

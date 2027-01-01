@@ -118,7 +118,17 @@ late_renewal() {
     py tests/system/renewal.py -m before && renews late && py tests/system/renewal.py -m late &&
         renews ./demo.sh renew && py tests/system/renewal.py -m after
 }
-start late_renewal late_renewal
+start late_renewal late_renewal; finish
+# The whole fleet is held with one switch, by the tests alone: it stops every device of the demo. Without the worker nobody tells
+# them, and they are refused. So nothing may end their connections in the next minute, see old_message below: the site's steps
+# after it leave them alone, and take longer.
+fleet() {
+    py tests/system/fleet.py -m together && browser fleet || return 1
+    podman stop -t 5 ${p}_worker_1 || return 1
+    code=0; py tests/system/fleet.py -m no_worker || code=$?
+    podman start ${p}_worker_1 && [ $code = 0 ] && py tests/system/fleet.py -m worker_back
+}
+start fleet fleet; finish
 # Who holds the CA's key reaches nobody, writes nowhere else, and doesn't have the devices' CA.
 closed_off() {
     podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null

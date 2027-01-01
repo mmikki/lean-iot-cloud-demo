@@ -165,8 +165,8 @@ class Sites:
                         "ON CONFLICT (gateway) DO UPDATE SET received_at = excluded.received_at, body = excluded.body",
                         (gateway, Jsonb(body)))
         over(self.db, [gateway], "no_site_state", "heard again")
-        if self.db.execute("SELECT EXISTS (SELECT 1 FROM platform.config_domain WHERE serial = %s AND domain = %s "
-                           "AND encode(desired_hash, 'hex') = %s)", (gateway, LIST, body["list"])).fetchone()[0]:
+        # Ours is the newest one, also if it is too large to be sent: then the site still uses the one before.
+        if body["list"] == _hash(self.list_of(self.site_of(gateway))).hex():
             over(self.db, [gateway], "site_list", "it uses our list now")
         return [s for s, in self.db.execute(
             "SELECT d.serial::text FROM platform.device d JOIN platform.registration r ON r.id = d.registration "
@@ -195,8 +195,10 @@ class Sites:
                                                  "after it could have ours. Who is let in there isn't what we think")
 
     def _once(self, gateway: str, kind: str, detail: str) -> None:
-        self.db.execute("INSERT INTO platform.alarm (serial, kind, detail) VALUES (%s, %s, %s) "
-                        "ON CONFLICT (serial, kind) WHERE closed_at IS NULL DO NOTHING", (gateway, kind, detail))
+        """Counted once for as long as it lasts, though we look every few seconds. One that was over begins anew."""
+        if self.db.execute("SELECT 1 FROM platform.alarm WHERE serial = %s AND kind = %s AND closed_at IS NULL "
+                           "AND NOT starts_with(detail, 'Over, ')", (gateway, kind)).fetchone() is None:
+            self.alarm(self.db, gateway, kind, detail)
 
 
 def _hash(content: dict) -> bytes:

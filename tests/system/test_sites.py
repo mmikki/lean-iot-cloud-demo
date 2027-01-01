@@ -384,6 +384,34 @@ def test_the_list_is_the_clouds_own(cloud, site):
     assert cloud.operator.ask("POST", path, {"how": "revert", **decide}) == ("done", None)
     until(lambda: g.uses == ours)
     until(lambda: cloud.alarms(g.serial)["site_list"]["detail"].startswith("Over, it uses our list now"))
+    # Once more, before anybody has closed it.
+    g.edit("site", theirs)
+    g.take_the_list()
+    until(lambda: cloud.domain(g.serial, "site")["status"] == "drifted")
+    earlier(cloud, g, 2)
+    again = until(lambda: (x := cloud.alarms(g.serial)["site_list"])["detail"].startswith("its site uses another") and x)
+    assert again["count"] == 2
+    time.sleep(5)           # LOOK_S is 2 here: it goes on, and is counted once
+    assert cloud.alarms(g.serial)["site_list"]["count"] == 2
+
+
+def test_a_list_that_is_too_large_isnt_over_while_the_site_uses_the_old_one(cloud, site):
+    s = site()
+    g, many = s.gateway, [f"T-LARGE-{s.boards[0].serial[4:]}-{n:03}" for n in range(300)]
+    try:
+        cloud.db.execute("INSERT INTO platform.device (serial, expected, site) SELECT x, true, %s FROM unnest(%s::text[]) AS x",
+                         (s.name, many))
+        until(lambda: "can't be sent" in cloud.alarms(g.serial).get("site_list", {"detail": ""})["detail"])
+        heard = "SELECT received_at FROM platform.site_state WHERE gateway = %s"
+        before = cloud.one(heard, g.serial)
+        g.state()
+        until(lambda: cloud.one(heard, g.serial) != before)
+        assert "Over" not in cloud.alarms(g.serial)["site_list"]["detail"]
+    finally:
+        cloud.db.execute("UPDATE platform.device SET site = NULL WHERE serial = ANY(%s)", (many,))
+    time.sleep(3)           # the worker has the old list again, and nothing to send
+    g.state()
+    until(lambda: cloud.alarms(g.serial)["site_list"]["detail"].startswith("Over, it uses our list now"))
 
 
 def test_a_site_that_says_nothing_any_more(cloud, site):
@@ -395,6 +423,9 @@ def test_a_site_that_says_nothing_any_more(cloud, site):
     until(lambda: "no_site_state" in cloud.alarms(g.serial))
     g.state()
     until(lambda: cloud.alarms(g.serial)["no_site_state"]["detail"].startswith("Over, heard again"))
+    earlier(cloud, g, 41)   # once more, before anybody has closed it
+    again = until(lambda: (x := cloud.alarms(g.serial)["no_site_state"])["detail"].startswith("it is connected") and x)
+    assert again["count"] == 2
 
 
 @pytest.mark.parametrize("rest, body", [

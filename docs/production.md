@@ -34,7 +34,8 @@ as the devices take whatever that CA signs. Two steps do:
    start again with new certificates, and every connection ends, also the thief's. From then on neither accepts anything from the first CA.
    There is no way back to it.
 2. **An update takes the first CA out of the devices,** and gives them a new spare. **Only this ends the danger for the devices, and the
-   demo can't show it yet.** The client's reference firmware reads its CAs from its settings, which a signed update doesn't change.
+   demo can't show it yet.** Since its release 0.12.0 the client's reference firmware can have its CAs in its signed image. The demo's
+   releases don't name any yet, so its boards still read them from their settings, which a signed update doesn't change.
 
 For the second step, a product needs this from its first version on:
 

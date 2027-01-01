@@ -3,8 +3,8 @@
 **Status:** agreed and built on 2026-12-30, both the cloud's side and the site. Readings pass one by one: their store is the next step (section 11).
 
 **For** whoever reads or changes this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
-[site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.11.0/docs/site-gateway.md), the architecture, and
-[site-contract.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.11.0/docs/site-contract.md), what the gateway and the cloud send each other. They are called *the architecture* and *the contract* here.
+[site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.12.0/docs/site-gateway.md), the architecture, and
+[site-contract.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.12.0/docs/site-contract.md), what the gateway and the cloud send each other. They are called *the architecture* and *the contract* here.
 
 ## 1. What it shows
 

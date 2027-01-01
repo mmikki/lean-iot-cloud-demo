@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build git ca-certificates python3 python3-jsonschema python3-jinja2 \
     pkg-config libp11-kit-dev libc-ares-dev
 # The pinned release. A test compares recon/ and contract/ with it.
-ARG LEAN_REF=v0.11.0
+ARG LEAN_REF=v0.12.0
 RUN git clone -q https://github.com/mmikki/lean-c-iot-client.git /src && cd /src && git checkout -q "$LEAN_REF" \
     && scripts/fetch.sh
 
@@ -27,8 +27,9 @@ RUN apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-n
     python3-cryptography python3-click python3-intelhex python3-cbor2 python3-yaml && rm -rf /var/lib/apt/lists/*
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Built here once, so that the first start only links the keys in. The keys of
-# this build are deleted: no installation accepts them.
-RUN cd /src && scripts/firmware.sh && rm build/fw/keys/*.pem \
+# this build are deleted: no installation accepts them. So are those of the
+# CAs that the client's own tests use, which its releases before 0.12.0 don't have.
+RUN cd /src && scripts/firmware.sh && rm build/fw/keys/*.pem && rm -f build/fw/cas/*-key.pem \
     && chown -R 10006:10006 build/fw && install -d -o 10006 -g 10006 /maker /firmware /releases
 COPY maker.py /usr/local/lib/demo/
 USER 10006

@@ -199,7 +199,8 @@ def test_the_first_then_the_rest_a_few_at_a_time(cloud, fleet):
     for x in (b, d):
         becomes(cloud, x, "installed", "1.1.0")
     until(lambda: cloud.rollout(r)["state"] == "done")
-    assert not any(cloud.alarms(x.serial) for x in (a, b, c, d))
+    # They never report their configuration, which is an alarm if this takes longer than NO_REPORT_S.
+    assert not any(set(cloud.alarms(x.serial)) - {"no_report"} for x in (a, b, c, d))
 
 
 def test_one_that_goes_back_stops_it_until_somebody_decides(cloud, fleet):

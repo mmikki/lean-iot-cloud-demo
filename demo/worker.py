@@ -22,6 +22,7 @@ from .batches import Batches
 from .broker import BrokerError, Emqx
 from .certificates import Certificates
 from .changes import JUST_BACK_S
+from .fleet import Fleet
 from .handlers import Handlers, Send, database_away
 from .requests import Requests
 from .telemetry import PostgresSink
@@ -113,7 +114,7 @@ class Worker:
             handlers = Handlers(db, PostgresSink(db))
             self.routed = handlers.sites.routed
             requests = Requests(db, handlers, self.api)
-            batches = Batches(db, requests)
+            batches, fleet = Batches(db, requests), Fleet(db, handlers)
             # Whoever was connected when we stopped may have left since.
             db.execute("UPDATE platform.device SET online = false WHERE online")
             p = mqtt.Properties(mqtt.PacketTypes.CONNECT)
@@ -121,12 +122,13 @@ class Worker:
             self.mqtt.connect_async(*BROKER, clean_start=False, properties=p)
             self.mqtt.loop_start()
             try:
-                self.work(db, handlers, requests, batches)
+                self.work(db, handlers, requests, batches, fleet)
             finally:
                 self.mqtt.disconnect()
                 self.mqtt.loop_stop()
 
-    def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches) -> None:
+    def work(self, db: psycopg.Connection, handlers: Handlers, requests: Requests, batches: Batches,
+             fleet: Fleet) -> None:
         due = dict.fromkeys(("subscribe", "requests", "maintenance", "beat", "resend", "tidy", "bans", "silent",
                              "certificates", "suspects", "sites"), 0.0)
 
@@ -146,6 +148,7 @@ class Worker:
             if handlers.watch.to_end and every("suspects", 0) and not requests.end_the_suspects():
                 due["suspects"] = time.monotonic() + 5
             if every("requests", 0.2) and self.broker_up:
+                self.send(fleet.step())         # before all else: nothing goes out that it stops
                 while (sends := requests.next()) is not None:
                     self.send(sends)
                 self.send(batches.step())       # after the requests: those are older, or for one device

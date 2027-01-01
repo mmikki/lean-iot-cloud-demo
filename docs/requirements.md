@@ -88,6 +88,7 @@ M: must. S: should.
 | ACC-11 | M | 4 | A device that tries to publish or to listen as another is held without a person, and shut out if it goes on. One that registers as another is held. No more than 10 devices in an hour, and not for anything a healthy device can do, also when a part of the cloud is away. Only a person lets it go again, one device at a time. It can be turned off. |
 | ACC-12 | M | 4 | The devices trust two platform CAs from the start, and nothing that runs has the second one's key. One command moves the cloud to it: every device comes back, and the broker and the worker accept nothing from the first CA any more. An interrupted switch is finished by the next start, and none goes back. |
 | ACC-13 | M | 4 | After that a signed release, which can't be undone, takes the first CA out of the boards: whoever has its key can't pose as the cloud to them any more. No release can drop the CA that is in use. The page counts who trusts the stolen CA, who doesn't, and for whom it can't tell. |
+| ACC-14 | M | 4 | The whole fleet can be held with one switch. It counts for every device within seconds, whatever their number and also while the worker is away, and no device or rollout goes on past it. Connections stay up, and configuration, restarts and updates already sent still get through, except to the devices behind a gateway. It takes a reason, and is asked once more. Lifting it takes the right to release, and gives each device what it had before. Both are in the audit, and every page says that the fleet is held. |
 
 ### Sites
 

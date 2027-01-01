@@ -55,6 +55,9 @@ passwords. Every key and password is made new for your installation.
 9. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
    at once. Then look at the audit. The cloud does it without you to a device that tries to publish or
    to listen as another one. `./demo.sh down` and `ACT_BY_ITSELF=no ./demo.sh up` turn that off.
+10. **Hold the whole fleet** with one button, on the page **Devices** as the operator. Every device stops sending within seconds,
+   and stays connected. As the releaser, **lift** it: each has again what it had before. It is no emergency stop: what a
+   device's machine does without the cloud is up to its application.
 
 `DEMO-…` devices and the gateway run the real client on Linux. `FW-…` devices run it as firmware, on
 emulated boards in QEMU. QEMU's board has no source of random numbers, so theirs come from a

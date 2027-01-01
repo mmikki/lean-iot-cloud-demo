@@ -13,6 +13,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from .contract import SERIAL, Invalid, cbor_as_json, check, read_cbor
+from .fleet import HELD, LIFTED_AT
 from .quiet import over
 
 log = logging.getLogger("sites")
@@ -114,15 +115,15 @@ class Sites:
         return sends
 
     def list_of(self, site: str) -> dict:
-        """A device that is shut out isn't in it. A new or a held one is, without a release."""
+        """A device that is shut out isn't in it. A new or a held one is, without a release, and each while the fleet is held."""
         gateways, devices = {}, {}
-        for serial, gateway, access in self.db.execute(
-                "SELECT serial::text, gateway, access::text FROM platform.device "
+        for serial, gateway, released in self.db.execute(
+                f"SELECT serial::text, gateway, access = 'released' AND NOT {HELD} FROM platform.device "
                 "WHERE site = %s AND access <> 'blocked'", (site,)):
             if gateway:
                 gateways[serial] = {}
             else:
-                devices[serial] = {"released": True} if access == "released" else {}
+                devices[serial] = {"released": True} if released else {}
         return {"site": site, "gateways": gateways, "devices": devices}
 
     def give(self, cloud: Cloud, gateway: str, site: str) -> None:
@@ -172,15 +173,19 @@ class Sites:
             "WHERE r.via = %s AND r.answer = 'hold' AND d.access = 'released' ORDER BY d.serial", (gateway,))]
 
     def look(self) -> None:
-        """The gateway is connected, but the site doesn't do what we want, or its program stands still."""
+        """The gateway is connected, but the site doesn't do what we want, or its program stands still. While the fleet is held it
+        can't tell us."""
         for gateway, silent, uses in self.db.execute(
-                "SELECT g.serial::text, greatest(s.received_at, s.list_at, r.received_at) < now() - make_interval(secs => %s), "
+                f"SELECT g.serial::text, greatest(s.received_at, s.list_at, r.received_at, {LIFTED_AT}) "
+                "< now() - make_interval(secs => %s), "
                 "s.body->>'list' FROM platform.site_state s JOIN platform.device g ON g.serial = s.gateway "
                 "JOIN platform.registration r ON r.id = g.registration "
                 "LEFT JOIN platform.config_domain c ON c.serial = g.serial AND c.domain = %s "
-                "WHERE g.online AND g.access = 'released' AND (greatest(s.received_at, s.list_at, r.received_at) < now() - "
-                "make_interval(secs => %s) OR (s.body IS NOT NULL AND s.body->>'list' IS DISTINCT FROM "
-                "encode(c.desired_hash, 'hex') AND greatest(s.list_at, r.received_at) < now() - make_interval(secs => %s)))",
+                f"WHERE g.online AND g.access = 'released' AND NOT {HELD} "
+                f"AND (greatest(s.received_at, s.list_at, r.received_at, {LIFTED_AT}) "
+                "< now() - make_interval(secs => %s) OR (s.body IS NOT NULL AND s.body->>'list' IS DISTINCT FROM "
+                f"encode(c.desired_hash, 'hex') AND greatest(s.list_at, r.received_at, {LIFTED_AT}) "
+                "< now() - make_interval(secs => %s)))",
                 (NO_STATE_S, LIST, NO_STATE_S, SETTLES_S)).fetchall():
             if silent:
                 self._once(gateway, "no_site_state", f"it is connected, and has said nothing of its site for {NO_STATE_S // 60} "

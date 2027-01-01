@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from . import config_store
 from .changes import Changes
 from .contract import NAME, SERIAL, Invalid, cbor_as_json, check, read_cbor, read_json
+from .fleet import HELD, WHY
 from .health import Health, configured
 from .maintenance import Orders, piece
 from .quiet import Quiet
@@ -198,8 +199,9 @@ class Handlers:
         it. What a technician changed on site doesn't hold it: that is a
         person's to decide, and shown. Behind a gateway, its site must let its
         readings pass before it sends one."""
-        access, ident, answer, known, via, reconciled, pending = self.db.execute(
-            "SELECT d.access, r.id, r.answer, r.config_known, r.via::text, coalesce(r.body->'config'->>'model', '') = 'recon', "
+        access, fleet, ident, answer, known, via, reconciled, pending = self.db.execute(
+            f"SELECT d.access, {HELD}, r.id, r.answer, r.config_known, r.via::text, "
+            "coalesce(r.body->'config'->>'model', '') = 'recon', "
             "EXISTS (SELECT 1 FROM platform.config_domain c WHERE c.serial = d.serial AND c.status = 'pending') "
             "FROM platform.device d JOIN platform.registration r ON r.id = d.registration WHERE d.serial = %s",
             (serial,)).fetchone()
@@ -207,6 +209,8 @@ class Handlers:
             return "refused", "the serial number isn't the certificate's"
         if access != "released":
             now, reason = "hold", "not released"
+        elif fleet:
+            now, reason = "hold", WHY
         elif answer == "stored":
             return "stored", None       # for this connection: a later change doesn't shut the gate
         elif reconciled and not known:
@@ -323,7 +327,7 @@ class Handlers:
 
     def commands(self) -> list[Send]:
         """Those whose time has come, for devices that are released, connected
-        and registered. Sent again, with the same ID, until answered: also with
+        and registered, while the fleet isn't held. Sent again, with the same ID, until answered: also with
         `too_often`, which nobody but a person may send again."""
         with self.db.transaction():
             self.db.execute("UPDATE platform.command SET state = 'expired' "
@@ -333,7 +337,7 @@ class Handlers:
                 "next_try_at = now() + make_interval(secs => %s) FROM platform.device d "
                 "JOIN platform.registration r ON r.id = d.registration "
                 "WHERE d.serial = c.serial AND c.state IN ('waiting', 'sent') AND c.next_try_at <= now() "
-                "AND d.access = 'released' AND d.online AND r.answer = 'stored' "
+                f"AND d.access = 'released' AND d.online AND r.answer = 'stored' AND NOT {HELD} "
                 "RETURNING c.id, c.serial, c.body, extract(epoch FROM c.expires_at - now())",
                 (COMMAND_RETRY_S,)).fetchall()
         return [Send(f"c2d/{serial}/cmd", _json({**body, "id": ident.hex}), 1, max(1, int(left)))
@@ -354,6 +358,8 @@ class Handlers:
             return
         with self.db.transaction():
             access = self._lock(serial)
+            if own and access == "released" and self.db.execute(f"SELECT {HELD}").fetchone()[0]:
+                return      # it hasn't heard yet that the whole fleet is held: no fault of its own
             if access != "blocked":
                 what = f"it tried to {'publish' if action == 'publish' else 'listen'} to {topic[:200]}"
                 more = "" if own else self.watch.saw(serial, access, what, further=True)

@@ -58,6 +58,15 @@ class AccessChange(Body):
     reason: str = Field(min_length=1, max_length=200)
 
 
+class HoldFleet(Body):
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class LiftFleet(HoldFleet):
+    hold: int = Field(ge=1, le=2**62)       # the one that was seen: there may be another since, for another reason
+    per_second: int = Field(5, ge=1, le=100)
+
+
 class Move(Body):
     site: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")] | None
     reason: str = Field(min_length=1, max_length=200)
@@ -223,6 +232,10 @@ def the_device(db, serial: str) -> None:
         raise HTTPException(404, "No such device")
 
 
+def the_fleet(db) -> dict:
+    return db.execute(FLEET).fetchone() or {"held": False, "last": None, "untold": 0}
+
+
 def as_json(content: bytes | None) -> dict | None:
     """A configuration's CBOR, for people: bytes in hex."""
     def plain(v):
@@ -279,6 +292,13 @@ SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, "
          "FROM platform.site s LEFT JOIN platform.device g ON g.site = s.name AND g.gateway "
          "LEFT JOIN platform.site_state t ON t.gateway = g.serial "
          "LEFT JOIN platform.config_domain c ON c.serial = g.serial AND c.domain = 'site' ")
+# `untold`: connected devices that don't know of it yet. The broker refuses them.
+FLEET = ("SELECT f.lifted_at IS NULL AS held, json_build_object('id', f.id, 'reason', f.reason, 'held_by', f.held_by, "
+         "'held_at', f.held_at, 'counts', f.lifted_at IS NULL AND f.counts_from <= now(), 'lifted_by', f.lifted_by, "
+         "'lift_reason', f.lift_reason, 'lifted_at', f.lifted_at, 'restored_at', f.restored_at) AS last, "
+         "CASE WHEN f.lifted_at IS NULL THEN (SELECT count(*) FROM platform.device d JOIN platform.registration r "
+         "ON r.id = d.registration WHERE d.online AND d.access = 'released' AND r.answer = 'stored') ELSE 0 END AS untold "
+         "FROM platform.fleet_hold f ORDER BY f.id DESC LIMIT 1")
 ALARM = "id, serial, kind, detail, count, opened_at, last_at, closed_at, closed_by"
 
 
@@ -426,6 +446,32 @@ def app() -> FastAPI:
             db.execute("INSERT INTO platform.audit (actor, action, serial, detail) VALUES (%s, %s, %s, %s)",
                        (who["name"], f"{body.op}_ordered", serial, Jsonb({"order": row["id"].hex})))
             return row
+
+    @api.get(f"{v}/fleet")
+    def get_fleet(who: Who) -> dict:
+        with database() as db:
+            return the_fleet(db)
+
+    # These two count as soon as they are written, whether or not the worker is there. The database puts them in the audit.
+    @api.post(f"{v}/fleet/hold")
+    def hold_fleet(who: Who, body: HoldFleet) -> dict:
+        may(who, "operate")
+        with database() as db:
+            if db.execute("INSERT INTO platform.fleet_hold (reason, held_by) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                          (body.reason, who["name"])).rowcount == 0:
+                raise HTTPException(409, "The whole fleet is held already")
+            return the_fleet(db)
+
+    @api.post(f"{v}/fleet/lift")
+    def lift_fleet(who: Who, body: LiftFleet) -> dict:
+        may(who, "release")
+        with database() as db:
+            if db.execute("UPDATE platform.fleet_hold SET lifted_by = %s, lift_reason = %s, per_second = %s "
+                          "WHERE id = %s AND lifted_at IS NULL",
+                          (who["name"], body.reason, body.per_second, body.hold)).rowcount == 0:
+                raise HTTPException(409, "The fleet is held by another hold since. Look again" if the_fleet(db)["held"]
+                                    else "The fleet isn't held")
+            return the_fleet(db)
 
     @api.get(f"{v}/batches")
     def list_batches(who: Who, limit: Limit = 50) -> list[dict]:

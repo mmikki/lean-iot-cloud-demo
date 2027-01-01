@@ -99,6 +99,8 @@ It is a part of the worker, in one file: [sites.py](../demo/sites.py). The rest 
 
 **Holding the gateway holds its site.** The forwarder forwards nothing then, and the page says so before one does it.
 
+**Holding the whole fleet** does that to every gateway. Its list then has no released board either, so the site's own broker takes no readings. Nothing from the cloud reaches the boards meanwhile, not even an update. To repair them, hold the boards themselves, and then lift the fleet's hold. A site without a connection doesn't hear of it: it goes on with its last list until it is back, and nothing from it reaches the cloud.
+
 ### 5.1 What a gateway may be blamed for
 
 A gateway that speaks for a board of another site gets an alarm, and **isn't held without a person.** A healthy one can do it for a moment: when a board has just been moved to another site, its last messages are still on their way. That is why the demo's own rule for devices (A-18 in [architecture.md](architecture.md)) doesn't fit here.

@@ -48,9 +48,10 @@ HERE = """
 
 
 class Sites:
-    def __init__(self, db: Connection, alarm, audit, one_device):
-        """`one_device(serial)`: its configuration, to change (handlers.py)."""
-        self.db, self.alarm, self.audit, self.one_device = db, alarm, audit, one_device
+    def __init__(self, db: Connection, alarm, audit, one_device, store):
+        """`one_device(serial)`: its configuration, to change (handlers.py). `store(gateway, new, old)`: what it says of its
+        store (site_readings.py)."""
+        self.db, self.alarm, self.audit, self.one_device, self.store = db, alarm, audit, one_device, store
 
     # --- For whom a gateway may speak -----------------------------------------------
 
@@ -163,6 +164,8 @@ class Sites:
         check("site/state", body)
         if denied := body["devices"].get("denied"):
             self.denied(gateway, denied["count"], denied.get("last", []))
+        row = self.db.execute("SELECT body->'store' FROM platform.site_state WHERE gateway = %s", (gateway,)).fetchone()
+        self.store(gateway, body.get("store"), row and row[0])
         self.db.execute("INSERT INTO platform.site_state (gateway, received_at, body) VALUES (%s, clock_timestamp(), %s) "
                         "ON CONFLICT (gateway) DO UPDATE SET received_at = excluded.received_at, body = excluded.body",
                         (gateway, Jsonb(body)))

@@ -201,6 +201,7 @@ def tidy(db: psycopg.Connection) -> None:
     """docs/data-model.md, section 7."""
     days = int(os.environ.get("TELEMETRY_DAYS", "7"))
     db.execute("DELETE FROM telemetry.reading WHERE received_at < now() - make_interval(days => %s)", (days,))
+    db.execute("DELETE FROM telemetry.site_reading WHERE received_at < now() - make_interval(days => %s)", (days,))
     db.execute("DELETE FROM platform.command WHERE state IN ('answered', 'expired') AND created_at < now() - interval '30 days'")
     db.execute("DELETE FROM platform.rollout WHERE finished_at < now() - interval '1 year'")      # with its orders
     db.execute("DELETE FROM platform.batch WHERE finished_at < now() - interval '1 year'")

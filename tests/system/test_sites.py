@@ -2,6 +2,8 @@
 Python, and plays the forwarder, the site's broker and its program: so a test can also make it do what a real one wouldn't."""
 
 import itertools
+import queue
+import random
 import ssl
 import time
 from types import SimpleNamespace
@@ -22,7 +24,7 @@ class Gateway(ModelDevice):
     def __init__(self, serial):
         super().__init__(serial, signed(serial), more=("fwd", "site"))
         self.core.limits = recon.Limits(domain_bytes=3900)
-        self.boards, self.refused = {}, []
+        self.boards, self.refused, self.batch_answers = {}, [], queue.Queue()
         self.uses = None            # the list that the site's broker has
         self.program_runs = True    # what gives the broker a new list, and says so
 
@@ -30,7 +32,9 @@ class Gateway(ModelDevice):
         kind = message.topic.split("/", 2)[2]
         if kind.startswith("fwd/"):
             _, serial, rest = kind.split("/", 2)
-            if serial in self.boards:
+            if (serial, rest) == ("site", "batch/ack"):
+                self.batch_answers.put(message.payload)
+            elif serial in self.boards:
                 self.boards[serial].hears(rest, message.payload)
             return
         super()._message(client, userdata, message)
@@ -86,7 +90,7 @@ class Board(ModelDevice):
             self._begin()
 
 
-names = itertools.count(int(time.time()) % 1000000)     # new ones when run again on an installation that was kept
+names = itertools.count(random.randrange(10**9))        # of two files at once, and on an installation that was kept
 
 
 @pytest.fixture

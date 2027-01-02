@@ -256,6 +256,9 @@ function sitesPage() {
         ` · ${s.connected} of its devices connected there`) : null,
       s.denied && s.denied.count ? el("p", {}, state("warn", `Its broker refused ${s.denied.count} messages of its devices`),
         ` since its program started. The latest: ${s.denied.last.join(", ")}`) : null,
+      s.store ? el("p", {}, s.store.waiting ? `${s.store.waiting} readings wait in its store, the oldest for ${lasting(s.store.oldest_s)}` : "No reading waits in its store",
+        ` · ${s.store.used_pct} % full`) : null,
+      s.apart ? el("p", {}, state("warn", `${s.apart} readings don't count, and are kept apart`), ". They were of a device that was held or not of this site, or unreadable. The gateway's alarm says whose") : null,
       table(["Device", "Access", "Way to the cloud", "Health", "Software", "Last heard", ""], others.map((d) => [
         link(d.serial), access(d), away.get(d.serial) || (d.via ? connection(d) : el("span", { class: "quiet" }, "Hasn't registered yet. It asks again at least every 5 minutes, if it is there")), healthState(d), d.version || "", when(d.seen_at),
         move(d.serial, null, "Take away", `${d.serial} is no device of ${s.name} any more`)]), "No devices"),

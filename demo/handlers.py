@@ -29,6 +29,7 @@ from .maintenance import Orders, piece
 from .quiet import Quiet
 from .restarts import Restarts
 from .rollout import Rollouts
+from .site_readings import SiteReadings
 from .sites import Sites
 from .telemetry import TelemetrySink, readings
 from .traffic import Traffic
@@ -87,7 +88,8 @@ class Handlers:
         self.quiet, self.changes = Quiet(db, alarm), Changes(db, alarm)
         self.watch = Watch(db, alarm, audit, self.narrow)
         self.traffic = Traffic(db, alarm)
-        self.sites = Sites(db, alarm, audit, self._cloud)
+        self.site_readings = SiteReadings(db, alarm, sink, self._numbers, self.traffic.saw)
+        self.sites = Sites(db, alarm, audit, self._cloud, self.site_readings.store)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
     # --- From devices ------------------------------------------------------------
@@ -112,6 +114,9 @@ class Handlers:
                     self._has_registered(serial, rest)
                     if rest == "fwd/site/state":
                         return [s for d in self.sites.state(serial, payload) for s in self.tell_if_stored(d)]
+                    if rest == "fwd/site/batch":
+                        answer = self.site_readings.batch(serial, self.sites.site_of(serial), payload, self.now())
+                        return [Send(f"c2d/{serial}/fwd/site/batch/ack", answer, 1)]
                     if not self.sites.speaks_for(serial, parts[1:]):
                         return []
                     via, serial, parts = serial, parts[1], parts[2:]

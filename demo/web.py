@@ -297,7 +297,9 @@ SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, "
          "FROM jsonb_array_elements(t.body->'devices'->'away') WITH ORDINALITY a(o, n)), '[]') AS away, "
          "coalesce((t.body->'devices'->>'away_more')::bigint, 0) AS away_more, "
          "CASE WHEN t.body->'devices' ? 'denied' THEN jsonb_build_object('count', t.body->'devices'->'denied'->'count', "
-         "'last', coalesce(t.body->'devices'->'denied'->'last', '[]')) END AS denied "
+         "'last', coalesce(t.body->'devices'->'denied'->'last', '[]')) END AS denied, "
+         "(t.body->'store') - 'store' AS store, "       # without its name, which says nothing to a person
+         "(SELECT count(*) FROM telemetry.site_reading r WHERE r.gateway = g.serial::text AND r.apart IS NOT NULL) AS apart "
          "FROM platform.site s LEFT JOIN platform.device g ON g.site = s.name AND g.gateway "
          "LEFT JOIN platform.site_state t ON t.gateway = g.serial "
          "LEFT JOIN platform.config_domain c ON c.serial = g.serial AND c.domain = 'site' ")
@@ -602,13 +604,13 @@ def app() -> FastAPI:
             the_device(db, serial)
             since = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes)
             names = [r["name"] for r in db.execute("SELECT DISTINCT name FROM telemetry.reading WHERE serial = %s "
-                                                   "AND received_at > %s ORDER BY name", (serial, since))]
+                                                   "AND at > %s ORDER BY name", (serial, since))]
             # The newest reading of each of at most `points` equal spans.
-            rows = db.execute("SELECT DISTINCT ON (span) received_at, value, floor(extract(epoch FROM received_at) / %s) AS span "
-                              "FROM telemetry.reading WHERE serial = %s AND name = %s AND received_at > %s "
-                              "ORDER BY span DESC, received_at DESC LIMIT %s",
+            rows = db.execute("SELECT DISTINCT ON (span) at, value, floor(extract(epoch FROM at) / %s) AS span "
+                              "FROM telemetry.reading WHERE serial = %s AND name = %s AND at > %s "
+                              "ORDER BY span DESC, at DESC LIMIT %s",
                               (minutes * 60 / points, serial, name, since, points)).fetchall()
-        return {"name": name, "names": names, "points": [[r["received_at"], r["value"]] for r in reversed(rows)]}
+        return {"name": name, "names": names, "points": [[r["at"], r["value"]] for r in reversed(rows)]}
 
     @api.get(f"{v}/restarts")
     def list_restarts(who: Who, limit: Limit = 50) -> list[dict]:

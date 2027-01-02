@@ -9,6 +9,9 @@ from factory import GATEWAY, GATEWAY_NAME
 
 HOST = "broker.site.internal"
 TAKEN, REFUSED = True, False
+# A change of the list, until the cloud knows that the gateway has it. The client sends 20 answers about its configuration at
+# once, and after them one each 30 seconds. The tests before may have used them up, and a change before this one may wait too.
+LISTED_S = 75
 
 
 def seen(cloud, serial):
@@ -79,11 +82,11 @@ def one_more_device(cloud, serial, access="limited"):
     cloud.db.execute("INSERT INTO platform.device (serial, expected, site, access) VALUES (%s, true, 'site-1', %s) "
                      "ON CONFLICT (serial) DO UPDATE SET site = excluded.site, access = excluded.access", (serial, access))
     try:
-        until(lambda: on_the_list(cloud, serial) is True, timeout=15)
+        until(lambda: on_the_list(cloud, serial) is True, timeout=LISTED_S)
         yield
     finally:
         cloud.db.execute("UPDATE platform.device SET site = NULL WHERE serial = %s", (serial,))
-        until(lambda: on_the_list(cloud, serial) is False, timeout=15)
+        until(lambda: on_the_list(cloud, serial) is False, timeout=LISTED_S)
 
 
 def on_the_list(cloud, serial):

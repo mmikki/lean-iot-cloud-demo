@@ -5,7 +5,19 @@ import json
 import time
 
 import pytest
-from at_site import GATEWAY, HOST, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, one_more_device, seen, the_site
+from at_site import (
+    GATEWAY,
+    HOST,
+    LISTED_S,
+    REFUSED,
+    TAKEN,
+    AtSite,
+    gateway_is_released,
+    on_the_list,
+    one_more_device,
+    seen,
+    the_site,
+)
 from conftest import until
 
 ONE, TWO, DOOR = "FW-0101", "FW-0102", "FW-0103"
@@ -140,7 +152,7 @@ def test_a_device_that_is_moved_here_registers_and_one_that_is_taken_away_is_mut
         assert cloud.releaser.ask("PUT", "/devices/T-SITE-3/site", {"site": None, "reason": "a test"})[0] == "done"
         d.comes_again()
         assert d.says("d2c/T-SITE-3/register") == REFUSED
-    until(lambda: on_the_list(cloud, "T-SITE-3") is False)
+    until(lambda: on_the_list(cloud, "T-SITE-3") is False, timeout=LISTED_S)
 
 
 def test_the_cloud_is_told_who_isnt_there(cloud):

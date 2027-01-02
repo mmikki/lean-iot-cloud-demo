@@ -5,7 +5,7 @@ import time
 
 import psycopg
 import pytest
-from at_site import GATEWAY, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, one_more_device
+from at_site import GATEWAY, LISTED_S, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, one_more_device
 from conftest import MADE, signed, until
 from model_device import ModelDevice
 from test_orders import says
@@ -158,7 +158,7 @@ def test_every_device_is_held_and_gets_back_what_it_had(cloud, every_kind, devic
         all_send(cloud, SENDERS)
         until(lambda: cloud.command_state(free[1].serial, command)["state"] == "answered")
         until(lambda: at_site.says("d2c/T-FLEET-SITE/telemetry") == TAKEN, timeout=20)
-        until(lambda: on_the_list(cloud, "FW-0101") is True, timeout=20)
+        until(lambda: on_the_list(cloud, "FW-0101") is True, timeout=LISTED_S)
     # What one had before stays: held, and a rollout that somebody must decide about.
     assert held_before.answer == "hold" and not may_send(held_before)
     assert cloud.operator("GET", f"/devices/{held_before.serial}")[1]["access"] == "limited"

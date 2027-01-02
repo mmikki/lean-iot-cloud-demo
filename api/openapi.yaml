@@ -760,7 +760,7 @@ components:
         alarms: { type: integer, description: How many are open }
     Site:
       type: object
-      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied]
+      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied, store, apart]
       properties:
         name: { $ref: '#/components/schemas/Serial' }
         gateway: { type: [string, 'null'], description: Its serial number }
@@ -799,6 +799,24 @@ components:
               properties:
                 count: { type: integer, description: Since the program at the site started }
                 last: { type: array, description: Whose they were. The newest first, items: { $ref: '#/components/schemas/Serial' } }
+        store:
+          description: 'The store at the site, which keeps its readings until we have them. null: it has none, or has not said so'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [waiting, oldest_s, delay_ms, used_pct, dropped, set_aside]
+              properties:
+                waiting: { type: integer, description: The readings that we have not confirmed }
+                oldest_s: { type: integer, description: How long the oldest of them has waited }
+                delay_ms: { type: [integer, 'null'], description: 'The longest way of a new reading to us and back, in the last minute' }
+                used_pct: { type: integer }
+                dropped:
+                  type: object
+                  description: 'Lost since the store was made, by why'
+                  required: [full, expired, too_large]
+                  properties: { full: { type: integer }, expired: { type: integer }, too_large: { type: integer } }
+                set_aside: { type: integer, description: Kept there and not sent again. Somebody must look at them }
+        apart: { type: integer, description: 'Its readings that do not count: of a device that was held or not of this site then, or unreadable. Kept apart as long as other readings' }
     DeviceDetail:
       allOf:
         - $ref: '#/components/schemas/Device'
@@ -1038,7 +1056,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself. For `operator_limit`: `*` and the operator''s name' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state, denied_at_site] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state, denied_at_site, readings_apart, readings_lost, store_is_a_copy, store_waits] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

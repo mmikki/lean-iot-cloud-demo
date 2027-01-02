@@ -91,6 +91,33 @@ CREATE TABLE platform.site_state (
     body        jsonb                       -- its last state, checked against the client's schema. Its word, not a proof
 );
 
+-- Where each device of a site was, and whether it was released: a reading of a cut link comes much later, and counts by what
+-- its device was then.
+CREATE TABLE platform.device_time (
+    serial   platform.serial NOT NULL REFERENCES platform.device,
+    site     platform.serial NOT NULL REFERENCES platform.site,
+    released boolean NOT NULL,
+    since    timestamptz NOT NULL DEFAULT now(),
+    until    timestamptz                    -- NULL: it is so now
+);
+CREATE INDEX device_time_by_device ON platform.device_time (serial, since DESC);
+CREATE UNIQUE INDEX device_time_now ON platform.device_time (serial) WHERE until IS NULL;
+
+CREATE FUNCTION platform.note_time() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.site IS NOT DISTINCT FROM OLD.site
+            AND (NEW.access = 'released') = (OLD.access = 'released') THEN
+        RETURN NULL;
+    END IF;
+    UPDATE platform.device_time SET until = now() WHERE serial = NEW.serial AND until IS NULL;
+    IF NEW.site IS NOT NULL THEN
+        INSERT INTO platform.device_time (serial, site, released) VALUES (NEW.serial, NEW.site, NEW.access = 'released');
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER timed AFTER INSERT OR UPDATE OF site, access ON platform.device
+    FOR EACH ROW EXECUTE FUNCTION platform.note_time();
+
 -- `online` is written in several places, and away_at must follow in each.
 CREATE FUNCTION platform.note_away() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -742,11 +769,29 @@ CREATE TABLE platform.worker (              -- one row: the worker's sign of lif
 CREATE TABLE telemetry.reading (
     serial      text NOT NULL,
     received_at timestamptz NOT NULL,       -- ours: the device's messages carry no time
+    at          timestamptz NOT NULL,       -- the same. Of a site's device: when its gateway got it, which is that one's word
     name        text NOT NULL,
     value       double precision            -- NULL: the device tried, and the reading failed
 );
-CREATE INDEX reading_by_device ON telemetry.reading (serial, name, received_at DESC);
+CREATE INDEX reading_by_device ON telemetry.reading (serial, name, at DESC);
 CREATE INDEX reading_by_age ON telemetry.reading USING brin (received_at);
+
+CREATE TABLE telemetry.site_reading (       -- the names of those that came in batches, so that each counts once: docs/site.md
+    gateway     text NOT NULL,
+    store       bytea NOT NULL,
+    seq         bigint NOT NULL,
+    digest      bytea NOT NULL,             -- of all that it says: the same name with another content is a copy's
+    received_at timestamptz NOT NULL,
+    -- Why it doesn't count. NULL: it does, and is in telemetry.reading. The rest is for those that don't.
+    apart       text CHECK (apart IN ('not_of_the_site', 'held', 'unreadable')),
+    topic       text,
+    at          timestamptz,
+    payload     bytea,                      -- as the device sent it: untrusted. NULL: too many others came after it
+    PRIMARY KEY (gateway, store, seq),
+    CHECK ((apart IS NULL) = (topic IS NULL) AND (apart IS NOT NULL OR payload IS NULL))
+);
+CREATE INDEX site_reading_by_age ON telemetry.site_reading USING brin (received_at);
+CREATE INDEX site_reading_apart ON telemetry.site_reading (gateway, received_at) WHERE apart IS NOT NULL;
 
 CREATE TABLE telemetry.health_report (      -- docs/health.md
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -828,6 +873,8 @@ GRANT UPDATE (applied) ON platform.rollout_decision TO demo_worker;
 GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_at, again_for), DELETE,
     UPDATE (state, attempts, next_try_at, sent_at, runs_from, finished_at) ON platform.maintenance_order TO demo_worker;
 GRANT INSERT, DELETE ON telemetry.reading, telemetry.health_report TO demo_worker;
+GRANT INSERT, UPDATE (payload), DELETE ON telemetry.site_reading TO demo_worker;
+GRANT INSERT (serial, site, released), UPDATE (until) ON platform.device_time TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;
 GRANT INSERT (action, reason, per_second, created_by), UPDATE (ended_by) ON platform.batch TO demo_web;

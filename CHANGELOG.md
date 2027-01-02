@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **The cloud takes a site's readings in batches** ([docs/site.md](docs/site.md#55-readings-in-batches)): each counts once, with the time that
+  it had at the site, and by what its device was then. The demo's own site has no store that sends them yet: that is the next step.
+  New alarms on the gateway: `readings_apart`, `readings_lost`, `store_waits` and `store_is_a_copy`. In the API, `GET /sites` has
+  `store` and `apart`. **An existing installation must be made anew,** as the database has new tables and a new column:
+  `./demo.sh reset`, which deletes its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **A site says who isn't there, and what it refused.** The page **Sites** and `GET /sites` name the site's devices that
   haven't been at its broker for five minutes. A message that the broker refused, as the device may not use its topic, is the
   new alarm `denied_at_site` on the gateway. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`.

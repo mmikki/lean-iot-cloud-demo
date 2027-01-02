@@ -169,6 +169,19 @@ def main() -> None:
         site = releaser.locator("[data-site=site-1]")
         expect(site).to_contain_text("It lets in whom we want", timeout=20000)
         expect(site.locator("tr", has_text="FW-0101")).to_contain_text("By GW-0001")
+        # The real site has no store yet, so the page is given what one would say.
+        kept = {"waiting": 1200, "oldest_s": 5400, "delay_ms": None, "used_pct": 7, "set_aside": 0,
+                "dropped": {"full": 0, "expired": 0, "too_large": 0}}
+
+        def with_a_store(route):
+            answer = route.fetch()
+            route.fulfill(response=answer, json=[s | {"store": kept, "apart": 3} for s in answer.json()])
+        releaser.route("**/api/v1/sites*", with_a_store)
+        expect(site).to_contain_text("1200 readings wait in its store, the oldest for 1 h 30 min · 7 % full", timeout=20000)
+        expect(site).to_contain_text("3 readings don't count, and are kept apart")
+        releaser.screenshot(path=SHOTS / "store.png")
+        releaser.unroute("**/api/v1/sites*")
+        expect(site).not_to_contain_text("in its store", timeout=20000)
         door = site.locator("tr", has_text="FW-0103").get_by_role("button", name="Add to site-1")
         expect(door).to_be_enabled()
         releaser.screenshot(path=SHOTS / "sites.png")

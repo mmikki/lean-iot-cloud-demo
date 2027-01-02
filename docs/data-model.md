@@ -72,7 +72,7 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `fleet_hold`, each time that the whole fleet was held; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
-who did what; `presence`, connections and takeovers for the alarms, kept for a day; `restart`, the devices' starts, kept for a day; `traffic`, how much each device sent today; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `restart`, the devices' starts, kept for a day; `traffic`, how much each device sent today; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; `telemetry.site_reading`, the names of those that came in a site's batches; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
 **When a device is quiet** ([quiet.py](../demo/quiet.py)): it hasn't been connected for 36 hours, or it is released and connected, has
@@ -83,7 +83,9 @@ again for the same silence.
 **A device at a site** ([site.md](site.md)) comes by its site's gateway. `registration.via` of its newest registration is the
 way back to it, for everything we send. Its `online` follows the gateway's. Which devices haven't been at the site for five
 minutes is in `site_state.body`, and changes nothing here. `device.unlisted_at` is when a list took its release back at the
-site, so that an older word of the site doesn't count.
+site, so that an older word of the site doesn't count. `device_time` has at which site a device was, and whether it was released, from when
+until when, written by a trigger. A reading that comes in a batch after an outage counts by that. Its `telemetry.reading.at` is the time
+at its gateway, and `received_at` is ours. For all others, the two are the same.
 
 ### Restarts
 
@@ -315,7 +317,8 @@ each 10 minutes, and drops one too many without an answer. So the cloud refuses 
 
 | What | Kept |
 |---|---|
-| Readings | 7 days, a setting |
+| Readings, and the names of those that came in batches | 7 days after they came, a setting |
+| Where a device of a site was, and when it was released | Not deleted by the demo |
 | Registrations | The newest 20 for each device |
 | Restarts | 1 day, and at most the newest 100 rows for each device |
 | How much a device sent | One row for each device: its last day with traffic |

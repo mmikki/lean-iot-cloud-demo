@@ -1,6 +1,6 @@
 # A site behind one gateway: the design
 
-**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. Readings pass one by one: their store is the next step (section 11).
+**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. Readings pass one by one. The cloud can take them in batches since 2027-01-02 (section 5.5), and the store that sends them is the next step (section 11).
 
 **For** whoever reads or changes this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
 [site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.12.0/docs/site-gateway.md), the architecture, and
@@ -10,7 +10,7 @@
 
 A small site: one Linux gateway, and emulated boards that reach the cloud only through it. The boards run the same program as the others, signed as another model: they trust the gateways' CA in place of the cloud's, and that is in the signed firmware.
 
-**In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. Until then, readings from while the link is cut come late, with the time of their arrival. Only the first thousand messages wait, in the local broker's memory. What comes after them is lost, and so is everything if that broker restarts. The page says so.
+**In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. The cloud's side of it is done and tested, but no program at the site uses it yet. Until then, readings from while the link is cut come late, with the time of their arrival. Only the first thousand messages wait, in the local broker's memory. What comes after them is lost, and so is everything if that broker restarts. The page says so.
 
 | Who | What it is |
 |---|---|
@@ -137,8 +137,12 @@ All are on the gateway:
 | `site_list` | The site uses another list than ours, a minute after it could have ours. Or the list is larger than the gateway takes |
 | `no_site_state` | It is connected, and has said nothing of its site for 40 minutes |
 | `denied_at_site` | The local broker refused messages of the site's devices, by a topic that they may not use. It says how many, and whose the last were. As it is the gateway's word, nobody is held for it |
+| `readings_apart` | Readings in a batch don't count, and are kept apart. It says how many, whose and why (section 5.5) |
+| `readings_lost` | The site's store says that readings won't come: it was full, they had expired or were too large, or it set them aside |
+| `store_waits` | A reading has waited in the store for over two hours, or the store is 80 % full |
+| `store_is_a_copy` | Two readings came under one name, as from a copy of the store's disk |
 
-`site_list` and `no_site_state` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
+`site_list`, `no_site_state` and `store_waits` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
 thing happens before that, the alarm is there again, with one more in its count.
 
 ### 5.4 What changes in the data
@@ -149,8 +153,36 @@ thing happens before that, the alarm is there again, with one more in its count.
 | `device` | Which site it belongs to, and whether it is a gateway |
 | `registration` | The gateway that it came by. Empty: directly |
 | `site_state` | New: the last state of each gateway, and when |
+| `device_time` | New: at which site each device was, and whether it was released, from when until when |
+| `telemetry.reading` | New: `at`, the reading's own time. The chart goes by it |
+| `telemetry.site_reading` | New: the name of each reading that came in a batch, and the whole of those that don't count |
 
 One new operation moves a device to a site or away from it. It needs the releaser's right, and doesn't change the device's access. The API says of each device its site and the way it came. `GET /sites` has what each gateway said last, for the page **Sites**. **An installation from before must be made anew,** as it has neither the tables nor the gateways' CA.
+
+### 5.5 Readings in batches
+
+A gateway's store sends many readings in one message, and deletes them when the cloud has answered (the contract, section 4). The cloud's side is in one file: [site_readings.py](../demo/site_readings.py). **No program at the demo's site sends batches yet.** The tests do, with a gateway in Python.
+
+1. **Each reading has a name for ever:** its gateway, its store and its number there. One that we have already isn't counted again, however the store cuts its batches.
+2. **The answer goes after the commit.** If anything fails before, there is no answer, and the store sends the batch again.
+3. **A reading counts by what its device was at the reading's time,** not by what it is now. The table `device_time` remembers it. So one from before a hold or a move still counts when it comes an hour later. A gateway's clock may be up to a minute behind ours.
+4. **The time is the gateway's word.** A reading without one, or with one over a minute ahead of ours, gets the time of its arrival. That time is kept beside it in any case.
+
+**What doesn't count:**
+
+| The reading | What happens |
+|---|---|
+| Has a topic that is never a store's, as a registration. Or is over 2 KB | Refused in the answer: `topic`, `too_large` |
+| Has the name of another that we have | Refused: `conflict`, so that the store takes a new name. The first one stays as it is. The alarm is `store_is_a_copy` |
+| Is of a device that was held then, or wasn't at this site, or can't be read | Kept apart, with the alarm `readings_apart`. The batch is confirmed |
+
+**Why kept apart, and not refused:** the contract has no reason for these in its answer. Without one, a single faulty device could stop its whole site, as the same batch would come again and again. Nobody can make such a reading count later. A person can look at it in the database: the newest 1,000 of each gateway are kept whole, and of older ones only the topic and the time.
+
+**What to know of it:**
+
+- **The names are deleted with the readings,** after 7 days. A copy that comes later, as from a gateway that was on a shelf, is taken as new. No reading is then there twice, as the first one is gone. But whoever adds readings up for longer must keep the names as long, or the ranges of their numbers (the contract, section 4.5).
+- **A gateway that catches up after a long outage can raise `traffic_rate`** on itself or on a device, if it takes over 10 minutes. Nobody is held for it.
+- **A full batch of 200 readings took 94 ms** from the gateway and back, in the middle of 160 (2027-01-02, on a laptop). That is 2,100 readings a second, from one gateway that waits for each answer.
 
 ## 6. What the cloud can't see
 
@@ -208,7 +240,7 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 | + | A device reaches nothing but its own topics at the site | `test_site.py`: `a_device_reaches_nothing_but_its_own` |
 | + | The cloud is told who isn't there, and of a refused message | `test_site.py`: `the_cloud_is_told_who_isnt_there`, `the_cloud_is_told_of_a_message_that_the_site_refused`. How the log is read: [test_site_broker.py](../tests/unit/test_site_broker.py) |
 
-Numbers 2 and 3 of the architecture's section 13 are the store's.
+Numbers 2 and 3 of the architecture's section 13 are the store's. The cloud's part of them is tested, with a store in Python: [test_site_readings.py](../tests/system/test_site_readings.py).
 
 **With a gateway in Python,** `test_sites.py` also has `stored` and the list, the way of commands and orders, a held board, one that is shut out, a held gateway, a move, a batch, and what no gateway should send. Tests 1 and 4 repeat the main ones with the real programs.
 
@@ -221,7 +253,7 @@ Numbers 2 and 3 of the architecture's section 13 are the store's.
 
 ## 11. Not in it
 
-The store, a second gateway, a technician's approval, signed commands, limits for each device, a TPM and hardening. The architecture has all of them. It also can't show a mobile network or a gateway's real load.
+The store at the site, a second gateway, a technician's approval, signed commands, limits for each device, a TPM and hardening. The architecture has all of them. It also can't show a mobile network or a gateway's real load.
 
 ## 12. What was decided
 

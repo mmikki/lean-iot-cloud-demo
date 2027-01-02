@@ -175,6 +175,7 @@ class Worker:
                     handlers.quiet.look()
                     if time.monotonic() - self.back_at > JUST_BACK_S:
                         handlers.changes.look()
+            handlers.traffic.look()
             if every("certificates", CERT_LOOK_S) and not self.certificates.look(db):
                 due["certificates"] = time.monotonic() + min(60, CERT_LOOK_S)
             if every("tidy", 600):

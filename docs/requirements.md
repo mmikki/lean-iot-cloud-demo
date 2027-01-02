@@ -131,6 +131,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | HLT-3 | M | 4 | A report from a newer device, with names we don't know, is taken. A known one must be right. |
 | HLT-4 | M | 4 | A command makes a device ill and well again. What is simulated says so. |
 | HLT-5 | M | 4 | Each restart that a device tells of is counted once. Several in a day that nobody asked for raise an alarm, and many devices with them raise one about the fleet. The page shows them by reason and version. |
+| HLT-6 | M | 4 | A device that sends much more than a healthy one, for minutes or in a day, raises an alarm, and so does one that sends before it has registered. The broker refuses a flood. A healthy gateway that catches up after an outage, and an update, do neither. |
 
 ### Configuration
 

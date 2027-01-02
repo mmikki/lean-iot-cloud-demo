@@ -51,6 +51,8 @@ CREATE TABLE platform.device (
     online        boolean NOT NULL DEFAULT false,
     seen_at       timestamptz,
     away_at       timestamptz,              -- since when it isn't connected. NULL: it is, or it never was
+    connected_at  timestamptz,              -- when we heard of its newest connection, and of its newest registration:
+    registered_at timestamptz,              -- each connection begins with one
     check_at      timestamptz,              -- its last check: does the cloud still hear it? NULL: it never sent one
     quiet_at      timestamptz,              -- when we noticed that it is quiet, and told a person (demo/quiet.py)
     health        text CHECK (health IN ('well', 'problem', 'not_working', 'silent')),     -- NULL: it never told
@@ -719,6 +721,14 @@ CREATE TABLE platform.restart (             -- the devices', as far as we can te
 CREATE INDEX restart_by_device ON platform.restart (serial, id DESC);
 CREATE INDEX restart_by_age ON platform.restart (at);
 
+CREATE TABLE platform.traffic (             -- how much each device sends, added up once a minute (demo/traffic.py)
+    serial   platform.serial PRIMARY KEY REFERENCES platform.device,
+    day      date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
+    messages bigint NOT NULL,               -- on that day
+    bytes    bigint NOT NULL,
+    busy     integer NOT NULL               -- minutes with too much, without a calm one between
+);
+
 CREATE TABLE platform.worker (              -- one row: the worker's sign of life
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
     beat_at timestamptz NOT NULL,
@@ -801,7 +811,8 @@ REVOKE SELECT ON platform.session, platform.operator FROM demo_worker;
 GRANT SELECT (name, can_operate, can_release, can_maintain) ON platform.operator TO demo_worker;
 
 GRANT INSERT, UPDATE ON platform.device, platform.registration, platform.config_content,
-    platform.config_domain, platform.config_life, platform.alarm, platform.worker, platform.site_state TO demo_worker;
+    platform.config_domain, platform.config_life, platform.alarm, platform.worker, platform.site_state,
+    platform.traffic TO demo_worker;
 GRANT INSERT, UPDATE, DELETE ON platform.config_base TO demo_worker;
 GRANT DELETE ON platform.config_domain TO demo_worker;
 GRANT INSERT ON platform.config_edit, platform.audit, platform.presence, platform.restart TO demo_worker;

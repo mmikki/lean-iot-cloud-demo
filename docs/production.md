@@ -120,6 +120,11 @@ device:
 At 100 bytes a message, 10,000 devices make 526 GB a year of content alone,
 before indexes and copies.
 
+**One crazy or hostile device can send much more:** the demo's broker lets about 330 KB a second through, 28 GB a day, and only tells
+a person ([how](data-model.md#unusual-traffic)). Compare the numbers with what your devices really send, set them for each kind of device,
+and watch how full the disk is. Consider a hold without a person for the worst, as
+[lean-iot-gateway](https://github.com/mmikki/lean-iot-gateway) does.
+
 ## 4. Telemetry and analytics
 
 Two kinds of data, with different needs:

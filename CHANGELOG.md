@@ -11,6 +11,11 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **Unusual traffic is an alarm** ([docs/data-model.md](docs/data-model.md#unusual-traffic)): `traffic_rate` for a device that sends over 5
+  messages or 16 KB a second for 10 minutes, `traffic_day` for over 50 MB in a day, and `unregistered` for one that sends before it has
+  registered. Nobody is held for it: a person decides. And the broker now refuses what is far beyond, for each connection. **An
+  existing installation must be made anew,** as the database has a new table: `./demo.sh reset`, which deletes its keys and its data,
+  `./demo.sh images` and `./demo.sh up`.
 - **Restarts are counted** ([docs/data-model.md](docs/data-model.md#restarts)), each once, and the page Devices shows those of the last
   day by reason and version. A device that restarts three times in a day without being asked is the alarm `restarts`. More than 10
   devices with one in a day are `many_restarts`, which also stops the rollouts. In the API: `GET /restarts`. **An existing installation must

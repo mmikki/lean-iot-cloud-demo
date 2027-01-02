@@ -136,6 +136,7 @@ services:
       COMMAND_RETRY_S: "${COMMAND_RETRY_S:-10}"
       BAN_SYNC_S: "${BAN_SYNC_S:-60}"
       NO_REPORT_S: "${NO_REPORT_S:-120}"
+      TRAFFIC_MINUTE_S: "${TRAFFIC_MINUTE_S:-60}"
       QUIET_S: "${QUIET_S:-129600}"
       CHANGE_WAITS_S: "${CHANGE_WAITS_S:-900}"
       LOOK_S: "${LOOK_S:-15}"

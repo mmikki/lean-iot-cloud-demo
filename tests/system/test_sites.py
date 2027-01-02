@@ -21,8 +21,8 @@ LIMITED = ("register", "cfg/", "health", "fw/get")
 
 
 class Gateway(ModelDevice):
-    def __init__(self, serial):
-        super().__init__(serial, signed(serial), more=("fwd", "site"))
+    def __init__(self, serial, more=()):
+        super().__init__(serial, signed(serial), more=("fwd", "site", *more))
         self.core.limits = recon.Limits(domain_bytes=3900)
         self.boards, self.refused, self.batch_answers = {}, [], queue.Queue()
         self.uses = None            # the list that the site's broker has
@@ -98,15 +98,15 @@ def site(cloud):
     """site(2): a released gateway and two boards of its site, connected, and registered but not released."""
     made = []
 
-    def make(boards=1):
+    def make(boards=1, more=()):
         n = next(names)
         name, serial = f"t-site-{n}", f"T-GW-{n}"
-        cloud.db.execute("INSERT INTO platform.site VALUES (%s)", (name,))
+        cloud.db.execute("INSERT INTO platform.site (name) VALUES (%s)", (name,))
         cloud.db.execute("INSERT INTO platform.device (serial, expected, site, gateway) VALUES (%s, true, %s, true)",
                          (serial, name))
         for b in range(1, boards + 1):
             cloud.db.execute("INSERT INTO platform.device (serial, expected, site) VALUES (%s, true, %s)", (f"T-B-{n}-{b}", name))
-        gateway = Gateway(serial)
+        gateway = Gateway(serial, more)
         made.append(gateway)
         gateway.start()
         until(lambda: gateway.answer)
@@ -457,7 +457,8 @@ def test_the_page_can_show_who_isnt_there(cloud, site):
     s = site()
     s.gateway.state(devices={"connected": 0, "away": [{"serial": "T-NEVER"}, {"serial": s.boards[0].serial, "last_s": 7200}],
                              "away_more": 3})
-    got = until(lambda: next(x for x in cloud.operator("GET", "/sites?limit=200")[1] if x["name"] == s.name and x["away_more"]))
+    got = until(lambda: next((x for x in cloud.operator("GET", "/sites?limit=200")[1]
+                              if x["name"] == s.name and x["away_more"]), None))
     assert [(a["serial"], a["last_at"] is None) for a in got["away"]] == [("T-NEVER", True), (s.boards[0].serial, False)]
     assert got["denied"] is None                    # it can't tell
 

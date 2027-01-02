@@ -46,7 +46,7 @@ Each step ends with something that can be shown.
 | **2. Configuration** | A setting is changed and applied. A local edit shows as drift, and a conflict is resolved |
 | **3. Security operations** | A device is held, shut out and let in again. A clone and an unknown device raise alarms |
 | **4. Later, each when wanted** | The firmware in QEMU (built), software updates (built, [the design](software-updates.md)), the health report (built, [the design](health.md)), an example of telemetry leaving for an analytics platform, AWS IoT Core |
-| **5. A site behind one gateway** | Boards that reach the cloud only through a Linux gateway ([the design](site.md)). Built, but for the store that keeps the readings while the link is cut |
+| **5. A site behind one gateway** | Boards that reach the cloud only through a Linux gateway ([the design](site.md)). Built, with a store that keeps the readings while the link is cut |
 
 **The first version is steps 1 to 3.** It is developed in a local repository until
 then; publishing it is the owner's decision.
@@ -106,6 +106,8 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | SITE-8 | M | 5 | The page shows who waits at a site's door, and a releaser adds a device to the site or takes it away there. |
 | SITE-9 | M | 5 | The page shows which devices of a site haven't been there for five minutes. A message of theirs that the site's broker refuses raises an alarm. |
 | SITE-10 | M | 5 | The cloud takes a site's readings in batches, counts each once by what its device was at the reading's time, and confirms only what it has stored. |
+| SITE-11 | M | 5 | While a site has no link to the cloud, its store keeps the readings on a disk. Afterwards none is missing, and a new device needn't wait for them. |
+| SITE-12 | M | 5 | The cloud lets the store take over only when the site says that it uses it, and an operator can go back from afar. |
 
 ### Registration, commands and telemetry
 

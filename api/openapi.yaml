@@ -291,6 +291,31 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /sites/{name}/readings:
+    parameters: [{ name: name, in: path, required: true, schema: { $ref: '#/components/schemas/Serial' } }]
+    put:
+      tags: [configuration]
+      operationId: chooseReadings
+      summary: Let a site's readings come from its store, or one by one
+      description: |
+        Needs `operate`. From the store is the normal way, and begins by itself
+        as soon as the site says that it has one. One by one is the way back,
+        as when the store is faulty: a cut link then loses readings again. The
+        request is done at once, and the gateway follows step by step:
+        `by_store` in `/sites`. A few readings may count twice meanwhile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [by_store, reason]
+              additionalProperties: false
+              properties:
+                by_store: { type: boolean }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses: *asked
+
   /requests/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     get:
@@ -760,8 +785,10 @@ components:
         alarms: { type: integer, description: How many are open }
     Site:
       type: object
-      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied, store, apart]
+      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied, store, apart, wants_store, by_store]
       properties:
+        wants_store: { type: boolean, description: 'true: its readings shall come from its store, as soon as it has one. false: one by one' }
+        by_store: { type: boolean, description: 'Whether they do now' }
         name: { $ref: '#/components/schemas/Serial' }
         gateway: { type: [string, 'null'], description: Its serial number }
         heard_at: { description: 'When the site last said how it is. null: never', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
@@ -890,7 +917,7 @@ components:
       required: [id, kind, serial, requested_by, requested_at, state, result]
       properties:
         id: { type: integer }
-        kind: { enum: [release, hold, block, unblock, configure, resolve, move] }
+        kind: { enum: [release, hold, block, unblock, configure, resolve, move, readings] }
         serial: { $ref: '#/components/schemas/Serial' }
         requested_by: { type: string }
         requested_at: { $ref: '#/components/schemas/Time' }
@@ -1056,7 +1083,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself. For `operator_limit`: `*` and the operator''s name' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state, denied_at_site, readings_apart, readings_lost, store_is_a_copy, store_waits] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state, denied_at_site, readings_apart, readings_lost, store_is_a_copy, store_waits, no_store] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

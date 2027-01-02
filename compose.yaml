@@ -59,6 +59,9 @@ services:
       - site-list:/out/site-list
       - site-socket:/out/site-socket
       - site-state:/out/site-state
+      - site-store-secrets:/out/site-store
+      - site-readings:/out/site-readings
+      - site-store-says:/out/site-store-says
 
   renewer:          # new certificates for the broker and the worker. It holds the platform CA's key, so it is closed off
     image: localhost/lean-iot-cloud-demo-device:dev
@@ -197,7 +200,7 @@ services:
     depends_on: { emqx: { condition: service_healthy } }
     restart: unless-stopped
 
-  # A site behind one gateway (docs/site.md): these three would be services on one computer there. The gateway and the site's
+  # A site behind one gateway (docs/site.md): these four would be services on one computer there. The gateway and the site's
   # broker share no network, only a socket in a volume, so nothing is routed from the site to the cloud.
   gateway:
     image: localhost/lean-iot-cloud-demo-device:dev
@@ -234,7 +237,19 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
-    volumes: [site-program-secrets:/run/secrets:ro, site-list:/site:ro, site-socket:/run/site:ro, site-state:/state]
+    volumes: [site-program-secrets:/run/secrets:ro, site-list:/site:ro, site-socket:/run/site:ro, site-state:/state, site-store-says:/say:ro]
+    restart: unless-stopped
+
+  site-store:       # the site's readings, on a disk until the cloud has them. It has no network, and no right but to readings
+    image: localhost/lean-iot-cloud-demo:dev
+    user: "10014"
+    command: [python, device/site_store.py]
+    environment: { STORE_MB: "${STORE_MB:-64}" }
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    volumes: [site-store-secrets:/run/secrets:ro, site-list:/site:ro, site-socket:/run/site:ro, site-readings:/state, site-store-says:/say]
     restart: unless-stopped
 
   site-boards:      # as boards, with no way to the cloud but the site's broker
@@ -290,6 +305,9 @@ volumes:
   site-list:
   site-socket:
   site-state:
+  site-store-secrets:
+  site-readings:
+  site-store-says:
   db-data:
   emqx-data:
   emqx-log:

@@ -23,9 +23,11 @@ MOST_STATE = 16384          # the forwarder's own limit
 SETTLES_S = 60              # a list that isn't in use this long after we gave it is an alarm
 NO_STATE_S = 2400           # the site program sends one every 15 minutes
 
-# What a gateway gets when it is released for the first time: what to carry (the client's docs/site-contract.md, section 2.1).
-# The readings go one by one, as the site has no store yet.
-RULES = {"rules": [
+NO_STORE_S = 60             # a site's state without a store, when it should have one: it may just be starting
+
+# What a gateway carries (the client's docs/site-contract.md, section 2.1). The readings go one by one until the site has a store.
+# The batches' rule is there from the beginning, and stays for what a store still has when a person has chosen one by one again.
+ONE_BY_ONE = {"rules": [
     {"name": "register", "dir": "up", "from": "+/register", "to": "{1}/register"},
     {"name": "config", "dir": "up", "from": "+/cfg/#", "to": "{1}/cfg/{#}"},
     {"name": "health", "dir": "up", "from": "+/health", "to": "{1}/health"},
@@ -35,7 +37,11 @@ RULES = {"rules": [
     {"name": "telemetry", "dir": "up", "from": "+/telemetry", "to": "{1}/telemetry"},
     {"name": "event", "dir": "up", "from": "+/event", "to": "{1}/event"},
     {"name": "state", "dir": "up", "from": "site/state", "to": "site/state"},
+    {"name": "batch", "dir": "up", "from": "site/batch", "to": "site/batch"},
     {"name": "down", "dir": "down", "from": "#", "to": "{#}"}]}
+BY_STORE = {"rules": [r for r in ONE_BY_ONE["rules"] if r["name"] not in ("telemetry", "event")]}
+# What the store takes, and how long each may wait for others: short, as somebody may be looking (docs/site.md, section 11).
+STORED = {"topics": {"+/telemetry": {"wait_ms": 5000}, "+/event": {"wait_ms": 250}}}
 
 # A device that came by a gateway is as near as that is: nobody tells us whether it is connected at the site.
 HERE = """
@@ -113,6 +119,39 @@ class Sites:
                     with self.one_device(gateway) as cloud:
                         self.give(cloud, gateway, site)
                 sends += cloud.sends(gateway)
+        return sends + self.ways()
+
+    def ways(self) -> list:
+        """How each site's readings come. From one by one to a store: first the store takes them, and only when it says so does
+        the forwarder leave them. The other way round to go back. So a few may come twice, and none is lost."""
+        sends = []
+        for gateway, wants, has_store, uses, fwd, fwd_has, stored in self.db.execute(
+                "SELECT d.serial::text, s.by_store, coalesce(t.body ? 'store', false), t.body->>'readings', f.desired_hash, "
+                "f.status = 'ok', r.desired_hash "
+                "FROM platform.device d JOIN platform.site s ON s.name = d.site "
+                "JOIN platform.site_state t ON t.gateway = d.serial "
+                "JOIN platform.config_domain f ON f.serial = d.serial AND f.domain = 'fwd' "
+                "LEFT JOIN platform.config_domain r ON r.serial = d.serial AND r.domain = 'readings' "
+                "WHERE d.gateway AND d.access = 'released' ORDER BY d.serial").fetchall():
+            left = {"topics": {f"{gateway}/telemetry": {"wait_ms": 5000}}}  # no device's: an empty one changes nothing
+            want = {}
+            if wants:
+                if has_store and stored in (None, _hash(left)) and fwd == _hash(ONE_BY_ONE):
+                    want["readings"] = STORED
+                elif stored == _hash(STORED) and uses == stored.hex() and fwd == _hash(ONE_BY_ONE):  # not a person's
+                    want["fwd"] = BY_STORE
+            elif fwd == _hash(BY_STORE):
+                want["fwd"] = ONE_BY_ONE
+            elif fwd_has and stored == _hash(STORED):
+                want["readings"] = left
+            for domain, content in want.items():
+                with self.db.transaction():
+                    self.db.execute("SELECT 1 FROM platform.device WHERE serial = %s FOR UPDATE", (gateway,))
+                    with self.one_device(gateway) as cloud:
+                        cloud.desire(gateway, domain, 1, content)
+                    if domain == "readings":    # what the store said before this doesn't count: it may not be taking them now
+                        self.db.execute("UPDATE platform.site_state SET body = body - 'readings' WHERE gateway = %s", (gateway,))
+                sends += cloud.sends(gateway)
         return sends
 
     def list_of(self, site: str) -> dict:
@@ -170,6 +209,8 @@ class Sites:
                         "ON CONFLICT (gateway) DO UPDATE SET received_at = excluded.received_at, body = excluded.body",
                         (gateway, Jsonb(body)))
         over(self.db, [gateway], "no_site_state", "heard again")
+        if "store" in body:
+            over(self.db, [gateway], "no_store", "it is there again")
         # Ours is the newest one, also if it is too large to be sent: then the site still uses the one before.
         if body["list"] == _hash(self.list_of(self.site_of(gateway))).hex():
             over(self.db, [gateway], "site_list", "it uses our list now")
@@ -209,6 +250,14 @@ class Sites:
             else:
                 self._once(gateway, "site_list", f"its site uses another list than ours ({uses or 'none'}), {SETTLES_S} s "
                                                  "after it could have ours. Who is let in there isn't what we think")
+
+        for gateway, in self.db.execute(
+                "SELECT g.serial::text FROM platform.site_state s JOIN platform.device g ON g.serial = s.gateway "
+                "JOIN platform.config_domain f ON f.serial = g.serial AND f.domain = 'fwd' AND f.desired_hash = %s "
+                f"WHERE g.online AND g.access = 'released' AND NOT {HELD} AND s.body IS NOT NULL AND NOT s.body ? 'store' "
+                "AND s.received_at < now() - make_interval(secs => %s)", (_hash(BY_STORE), NO_STORE_S)).fetchall():
+            self._once(gateway, "no_store", "its site's store stands still, or is gone. The site's broker keeps 10,000 readings "
+                                            "in its memory, and drops the rest. Start it again, or let them go one by one")
 
     def _once(self, gateway: str, kind: str, detail: str) -> None:
         """Counted once for as long as it lasts, though we look every few seconds. One that was over begins anew."""

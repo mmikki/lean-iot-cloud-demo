@@ -39,7 +39,7 @@ def test_only_a_releaser_may_ask_for_these(as_role, kind):
     assert as_role("demo_web", ASK, kind, "rita") == 1
 
 
-@pytest.mark.parametrize("kind", ["hold", "configure", "resolve"])
+@pytest.mark.parametrize("kind", ["hold", "configure", "resolve", "readings"])
 def test_only_one_who_operates_may_ask_for_these(as_role, kind):
     with pytest.raises(errors.InsufficientPrivilege):
         as_role("demo_web", ASK, kind, "rita")
@@ -63,6 +63,8 @@ def test_only_one_who_operates_may_send_a_command(as_role):
     ("demo_web", "INSERT INTO telemetry.reading (serial, received_at, at, name, value) VALUES ('SN-9', now(), now(), 'x', 1)"),
     ("demo_web", "DELETE FROM telemetry.site_reading"),
     ("demo_worker", "UPDATE telemetry.site_reading SET apart = NULL, topic = NULL"),
+    ("demo_web", "UPDATE platform.site SET by_store = false"),
+    ("demo_worker", "INSERT INTO platform.site VALUES ('x')"),
     ("demo_web", "UPDATE platform.device_time SET released = true"),
     ("demo_worker", "UPDATE platform.device_time SET released = true"),
     ("demo_web", "SELECT * FROM broker.rules('backend', 'worker')"),

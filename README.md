@@ -53,6 +53,7 @@ passwords. Every key and password is made new for your installation.
 8. See a **site behind one gateway**. Under **Sites**, `FW-0101` to `FW-0103` are plugged in at `site-1`, and reach the cloud
    only through `GW-0001`. As the releaser, release the gateway, then `FW-0101`: it does all that the others do. `FW-0103` is
    genuine, but nobody said that it belongs there. **Add** it, and it registers within five minutes.
+   Cut its link for a minute, with `podman stop lean-iot-cloud-demo_gateway_1` and then `start`: its chart has no hole afterwards.
 9. **Hold** a device, or as the releaser **shut it out**. Under **Batches**, do the same to many
    at once. Then look at the audit. The cloud does it without you to a device that tries to publish or
    to listen as another one. `./demo.sh down` and `ACT_BY_ITSELF=no ./demo.sh up` turn that off.

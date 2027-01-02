@@ -1,6 +1,6 @@
 # A site behind one gateway: the design
 
-**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. Readings pass one by one. The cloud can take them in batches since 2027-01-02 (section 5.5), and the store that sends them is the next step (section 11).
+**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. The readings come from a store on a disk since 2027-01-02 (sections 4.1 and 5.5). A view of them within a second is the next step (section 11).
 
 **For** whoever reads or changes this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
 [site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.12.0/docs/site-gateway.md), the architecture, and
@@ -10,7 +10,7 @@
 
 A small site: one Linux gateway, and emulated boards that reach the cloud only through it. The boards run the same program as the others, signed as another model: they trust the gateways' CA in place of the cloud's, and that is in the signed firmware.
 
-**In this step the readings pass one by one,** as the other messages do. The store that keeps them through an outage, and sends them in batches, is the next step. The cloud's side of it is done and tested, but no program at the site uses it yet. Until then, readings from while the link is cut come late, with the time of their arrival. Only the first thousand messages wait, in the local broker's memory. What comes after them is lost, and so is everything if that broker restarts. The page says so.
+**The readings wait on a disk while the link is cut,** and come afterwards with the time that they had at the site. All other messages pass one by one, and aren't kept: an old registration or command would do harm. They don't wait behind the readings either.
 
 | Who | What it is |
 |---|---|
@@ -28,6 +28,7 @@ flowchart LR
     subgraph S["The site's network: no way out"]
         B["Site boards<br/>FW-0101 to FW-0103"] -->|mutual TLS| M["Local broker<br/>Mosquitto"]
         P["Site program"]
+        D[("Store<br/>on a disk")]
     end
     subgraph C["The cloud's network"]
         G["Gateway<br/>iotc-ref, forwarder"] -->|one mutual TLS connection| E["EMQX"]
@@ -35,16 +36,20 @@ flowchart LR
     end
     M <-->|"a socket in a file"| G
     P <-->|"the same"| M
+    D <-->|"the same"| M
     G -->|"site.cbor"| P
+    G -->|"readings.cbor"| D
+    D -->|"how it is"| P
 ```
 
-Three new programs, each in a container of its own with its own user and secrets, as the demo's other parts. On a real gateway they would be three services on one computer.
+Four programs, each in a container of its own with its own user and secrets, as the demo's other parts. On a real gateway they would be four services on one computer.
 
 | Part | Does | Can't |
 |---|---|---|
 | **Local broker** | Meets each board with mutual TLS, and lets it use its own topics only. A small program starts it and reads its log: [site_broker.py](../device/site_broker.py) | Reach the cloud |
 | **Gateway** | Carries topics between the local broker and the cloud. Writes the site's list to a file (`--site-dir`) | Be reached from the site's network, or change the local broker's rules |
 | **Site program** | Makes the local broker's rules from the list. Reports the site's state. In one file: [site_program.py](../device/site_program.py) | Reach any network |
+| **Store** | Keeps the readings on a disk until the cloud has them: [site_store.py](../device/site_store.py) | Reach any network, or read anything but readings |
 
 **The site program must be protected like the gateway itself.** It has no right to a board's messages, but it makes the rules, so whoever takes it over could give itself one.
 
@@ -97,6 +102,24 @@ A state goes at once when somebody comes or goes, when one has been away for fiv
 
 **A real gateway with much traffic needs another way than the debug log,** as that has several lines for each message. A plugin of its own in the broker could count.
 
+### 4.1 The store
+
+It does what section 4 of the contract says, in one file: [site_store.py](../device/site_store.py). It keeps the readings in SQLite.
+
+- **On the disk first.** The local broker may forget a reading only when the store has written it. What comes within a tenth of a second is written at once, as a disk wears out by writes.
+- **Which readings, and how long each waits for others,** is the cloud's word: the domain `readings` on the gateway. The demo says 5 seconds for telemetry and a quarter of a second for events, because somebody may be looking at the chart. Ten minutes would save most of the messages.
+- **At most 16,000 bytes in a batch and 4 batches on their way.** So a new board's registration always has room.
+- **No answer:** the same bytes again after 30 s, then after twice as long each time, up to 15 minutes. If nobody at the site took the batch, as while the gateway starts, it goes again after a second.
+- **One that the cloud never answers, while it answers others,** is split in two, again and again. The reading at fault is then set aside, and the rest goes on.
+- **When it is full** (`STORE_MB`, 64 unless told otherwise), the oldest readings go: those of the device that takes the most space. Events go only when nothing else is left. The cloud gets the alarm `readings_lost`.
+- **A damaged file is put aside,** and a new store begins. What was in it doesn't come any more, and the cloud isn't told how much that was.
+
+**What can still be lost:** what the local broker has in its memory when the power fails, normally a fraction of a second of readings. And while the store stands still, the broker keeps 10,000 messages for it. What comes beyond is dropped and nobody counts it: the board has its acknowledgement already. The cloud gets the alarm `no_store` after about two minutes.
+
+**A reading can count twice** if a board doesn't hear the local broker's acknowledgement, as when its own connection ends just then. It sends the reading again, and the store can't tell that from a new one.
+
+**The forwarder still hears the readings at the local broker,** and drops them, as it has no rule for them. The contract would rather not let it have them at all. Here it may, so that the cloud can go back to one by one from afar.
+
 ## 5. In the cloud: the site service
 
 It is a part of the worker, in one file: [sites.py](../demo/sites.py). The rest of the worker hardly knows that a site exists.
@@ -140,9 +163,10 @@ All are on the gateway:
 | `readings_apart` | Readings in a batch don't count, and are kept apart. It says how many, whose and why (section 5.5) |
 | `readings_lost` | The site's store says that readings won't come: it was full, they had expired or were too large, or it set them aside |
 | `store_waits` | A reading has waited in the store for over two hours, or the store is 80 % full |
+| `no_store` | The site's state has had no word of the store for a minute, though its readings should come from it |
 | `store_is_a_copy` | Two readings came under one name, as from a copy of the store's disk |
 
-`site_list`, `no_site_state` and `store_waits` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
+`site_list`, `no_site_state`, `no_store` and `store_waits` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
 thing happens before that, the alarm is there again, with one more in its count.
 
 ### 5.4 What changes in the data
@@ -161,7 +185,7 @@ One new operation moves a device to a site or away from it. It needs the release
 
 ### 5.5 Readings in batches
 
-A gateway's store sends many readings in one message, and deletes them when the cloud has answered (the contract, section 4). The cloud's side is in one file: [site_readings.py](../demo/site_readings.py). **No program at the demo's site sends batches yet.** The tests do, with a gateway in Python.
+A gateway's store sends many readings in one message, and deletes them when the cloud has answered (the contract, section 4). The cloud's side is in one file: [site_readings.py](../demo/site_readings.py).
 
 1. **Each reading has a name for ever:** its gateway, its store and its number there. One that we have already isn't counted again, however the store cuts its batches.
 2. **The answer goes after the commit.** If anything fails before, there is no answer, and the store sends the batch again.
@@ -176,6 +200,8 @@ A gateway's store sends many readings in one message, and deletes them when the 
 | Has the name of another that we have | Refused: `conflict`, so that the store takes a new name. The first one stays as it is. The alarm is `store_is_a_copy` |
 | Is of a device that was held then, or wasn't at this site, or can't be read | Kept apart, with the alarm `readings_apart`. The batch is confirmed |
 
+**No alarm for what was on its way.** When a device is held or moved, its site hears of it a moment later. Readings from the minute after it are kept apart without an alarm, as no healthy device can avoid them.
+
 **Why kept apart, and not refused:** the contract has no reason for these in its answer. Without one, a single faulty device could stop its whole site, as the same batch would come again and again. Nobody can make such a reading count later. A person can look at it in the database: the newest 1,000 of each gateway are kept whole, and of older ones only the topic and the time.
 
 **What to know of it:**
@@ -183,6 +209,18 @@ A gateway's store sends many readings in one message, and deletes them when the 
 - **The names are deleted with the readings,** after 7 days. A copy that comes later, as from a gateway that was on a shelf, is taken as new. No reading is then there twice, as the first one is gone. But whoever adds readings up for longer must keep the names as long, or the ranges of their numbers (the contract, section 4.5).
 - **A gateway that catches up after a long outage can raise `traffic_rate`** on itself or on a device, if it takes over 10 minutes. Nobody is held for it.
 - **A full batch of 200 readings took 94 ms** from the gateway and back, in the middle of 160 (2027-01-02, on a laptop). That is 2,100 readings a second, from one gateway that waits for each answer.
+
+### 5.6 From one by one to the store, and back
+
+**It begins by itself,** in steps that each wait for the gateway's word, so no reading is lost:
+
+1. The gateway begins with a rule for each reading, one by one.
+2. The site's state says that it has a store. The cloud sends the domain `readings`.
+3. The state says that the store uses it. Only then does the cloud take the two rules for readings away from the forwarder.
+
+**An operator can go back,** with a button on the page **Sites** or `PUT /sites/{name}/readings`. First the forwarder gets its two rules again, and then the store gets settings without the site's devices. What it still has comes in batches all the same. That is for a store that is faulty. The cloud never goes back by itself.
+
+**A few readings count twice** in both directions: those from the seconds in which both take them. **Rules that an operator has changed by hand stay,** and the cloud then doesn't switch by itself.
 
 ## 6. What the cloud can't see
 
@@ -218,6 +256,8 @@ Before it was built, and the two about subscriptions and the cut link while buil
 | A subscription of a device that isn't listed, refused | The client doesn't register for ten minutes, also after it is put on the list, and on a new connection too |
 | The same, granted by a second, empty set of rules beside the plugin's | It hears nothing. Once it is on the list, its next registration passes |
 | With it all built: the gateway's link cut for 75 seconds, while a board sends a reading each second | None of 106 was lost. The 74 from the cut came within a second after it, with that time |
+| The same with the store (2027-01-02): the link cut for about a minute, and the store started again meanwhile. 20 numbered readings a second, and 10,000 more | None of 880 and of 10,000 was missing or there twice, each with its own time. All came within 2 seconds. A new device's registration took 0.1 s |
+| The same with 5,000 readings in a fifth of a second, and room for 1,000 in the local broker's queue | The broker dropped 2,854, after it had acknowledged them. So the queue is 10,000 now |
 | Two boards with one identity, the second a copy of `FW-0102` with its storage. The client's wait after it is pushed out was set to its least, 30 to 60 seconds, and is 5 to 10 minutes otherwise (2026-12-31) | They took turns. The cloud had four registrations within three minutes, each with a new request ID |
 | A socket in a volume, between two containers without a common network, each with its own user | Works, if whoever makes the socket lets others write to it. So the passwords at the local broker count, as they should |
 | The broker as Debian installs it, in a container on Ubuntu | It can't read its settings: the computer's own AppArmor rules for Mosquitto hold in the container too. A copy under another name works, as in the client's tests |
@@ -234,26 +274,32 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 | 4 | A held board is held at the site too. One that isn't on the list is refused | `test_site.py`: `the_site_itself_holds_a_device`, `one_that_isnt_on_the_list_is_mute_and_the_cloud_is_told`: the local broker's own answers, to a certificate of the manufacturer's |
 | 5 | A gateway that speaks for another site's device is refused, with an alarm | [test_sites.py](../tests/system/test_sites.py): a gateway of a second site, made by the test. The device's data doesn't change |
 | 6 | The boards refuse a genuine gateway that isn't theirs | [other_gateway.py](../tests/system/other_gateway.py), at the site's address: with another gateway's name, or a certificate of the manufacturer's CA, no board says a word of MQTT. With the right one they do |
+| 2 | The link is cut for over 40 seconds, and the store is started again meanwhile. No reading is missing and none counts twice | [store_cut.py](../tests/system/store_cut.py): each reading has a number, and the time that it had at the site |
+| 3 | A new device registers while 10,000 readings come in | `store_cut.py`: within two seconds after the link is back |
 | + | The boards can't reach the cloud directly | `no_way_out` in [test.sh](../test.sh), from their container: no way to any part of the cloud |
 | + | The site goes on with its last list | [site_alone.py](../tests/system/site_alone.py): the gateway is stopped and its storage deleted, and the local broker restarted. The site still holds one device, and lets another speak |
 | + | `stored` never comes before the list | `site_alone.py`: the site program is stopped, and a board released. It stays held until the program is back |
 | + | A device reaches nothing but its own topics at the site | `test_site.py`: `a_device_reaches_nothing_but_its_own` |
 | + | The cloud is told who isn't there, and of a refused message | `test_site.py`: `the_cloud_is_told_who_isnt_there`, `the_cloud_is_told_of_a_message_that_the_site_refused`. How the log is read: [test_site_broker.py](../tests/unit/test_site_broker.py) |
 
-Numbers 2 and 3 of the architecture's section 13 are the store's. The cloud's part of them is tested, with a store in Python: [test_site_readings.py](../tests/system/test_site_readings.py).
+**The store alone** is in [test_site_store.py](../tests/unit/test_site_store.py): a full disk, a damaged file, a power cut, a copy, and a cloud that never answers. The cloud's side of it, with a store in the test: [test_site_readings.py](../tests/system/test_site_readings.py), and the switch in [test_site_switch.py](../tests/system/test_site_switch.py).
 
 **With a gateway in Python,** `test_sites.py` also has `stored` and the list, the way of commands and orders, a held board, one that is shut out, a held gateway, a move, a batch, and what no gateway should send. Tests 1 and 4 repeat the main ones with the real programs.
 
-## 10. Built in two parts
+## 10. Built in parts
 
 | | What | Why apart |
 |---|---|---|
 | **A** | The cloud's side: the data, the site service, the operation, test 5, with a gateway in Python | It can be read and tested without a new container, and everything about access is in it |
 | **B** | The site: the three programs, the boards, the page, the other tests | It changes nothing in who may do what |
+| **C** | The cloud takes batches, with a store in Python | It could be tested before there was a store |
+| **D** | The store, and the switch to it | The old way ends only when the new one works |
 
 ## 11. Not in it
 
-The store at the site, a second gateway, a technician's approval, signed commands, limits for each device, a TPM and hardening. The architecture has all of them. It also can't show a mobile network or a gateway's real load.
+**The view within a second** is the next step: the store then has a shorter wait while somebody looks (`live_until`), and sends new readings before old ones (the contract, sections 4.6 and 4.7). Until then, it sends the oldest first. So after a long outage a new reading, and an event too, waits until the backlog is gone.
+
+A second gateway, a technician's approval, signed commands, limits for each device, a TPM and hardening. The architecture has all of them. It also can't show a mobile network or a gateway's real load.
 
 ## 12. What was decided
 

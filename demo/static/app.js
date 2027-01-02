@@ -240,10 +240,16 @@ function sitesPage() {
     await ask("PUT", `/devices/${encodeURIComponent(serial)}/site`, { site, reason: reason.value.trim() }, done);
     reason.value = "";
   }) }, label);
+  const way = (s) => el("button", { disabled: !session.can_operate, onclick: doing(async () => {
+    if (!reason.value.trim()) { reason.focus(); throw new Error("Write a reason first"); }
+    await ask("PUT", `/sites/${encodeURIComponent(s.name)}/readings`, { by_store: !s.wants_store, reason: reason.value.trim() },
+      s.wants_store ? `The readings of ${s.name} will come one by one` : `The readings of ${s.name} will come from its store`);
+    reason.value = "";
+  }) }, s.wants_store ? "One by one" : "From the store");
   const about = part("How a site works here", () => [
     el("p", { class: "quiet" }, "The devices of a site reach the cloud only through its gateway. Hold the gateway, and the whole site is held. "
-      + "Readings go one by one: while the link to the cloud is cut, they come late, or are lost."),
-    el("div", { class: "row" }, reason, el("span", { class: "quiet" }, "For adding a device to a site, or taking it away. It needs the right to release"))]);
+      + "Its store keeps the readings on a disk while the link to the cloud is cut, and sends them afterwards with the time that they had."),
+    el("div", { class: "row" }, reason, el("span", { class: "quiet" }, "For adding a device to a site, or taking it away, which needs the right to release. And for how the readings come, which needs the right to operate"))]);
   about.show(null);
   const list = part("Sites", (sites) => (sites.length ? sites.map((s) => {
     const gateway = s.devices.find((d) => d.gateway), others = s.devices.filter((d) => !d.gateway);
@@ -256,6 +262,9 @@ function sitesPage() {
         ` · ${s.connected} of its devices connected there`) : null,
       s.denied && s.denied.count ? el("p", {}, state("warn", `Its broker refused ${s.denied.count} messages of its devices`),
         ` since its program started. The latest: ${s.denied.last.join(", ")}`) : null,
+      s.heard_at ? el("p", {}, s.by_store ? state("good", "Its readings come from its store")
+        : state("warn", s.wants_store ? "Its readings come one by one, until its store has taken over" : "Its readings come one by one. A cut link loses some"), " ",
+      way(s)) : null,
       s.store ? el("p", {}, s.store.waiting ? `${s.store.waiting} readings wait in its store, the oldest for ${lasting(s.store.oldest_s)}` : "No reading waits in its store",
         ` · ${s.store.used_pct} % full`) : null,
       s.apart ? el("p", {}, state("warn", `${s.apart} readings don't count, and are kept apart`), ". They were of a device that was held or not of this site, or unreadable. The gateway's alarm says whose") : null,

@@ -62,7 +62,7 @@ renewal() {
     ./demo.sh renew && wait $holding
 }
 start renewal renewal
-for t in names certificates health real_device emulated_device releases_listed update orders registration_commands sending access batches watch sites site_readings site restarts traffic untrusted configuration changes api; do start $t py "tests/system/test_$t.py"; done
+for t in names certificates health real_device emulated_device releases_listed update orders registration_commands sending access batches watch sites site_readings site_switch site restarts traffic untrusted configuration changes api; do start $t py "tests/system/test_$t.py"; done
 finish
 
 # The devices' faults: on two that the browser leaves alone.
@@ -130,11 +130,19 @@ fleet() {
     podman start ${p}_worker_1 && [ $code = 0 ] && py tests/system/fleet.py -m worker_back
 }
 start fleet fleet; finish
+# The link of the site is cut, and its store started again meanwhile.
+store_cut() {
+    py tests/system/store_cut.py -m before || return 1
+    podman network disconnect ${p}_inside ${p}_gateway_1 || return 1
+    code=0; py tests/system/store_cut.py -m cut && podman restart -t 5 ${p}_site-store_1 && py tests/system/store_cut.py -m more || code=$?
+    podman network connect ${p}_inside ${p}_gateway_1 && [ $code = 0 ] && py tests/system/store_cut.py -m back -rP
+}
+start store_cut store_cut; finish
 # Who holds the CA's key reaches nobody, writes nowhere else, and doesn't have the devices' CA.
 closed_off() {
     podman exec ${p}_renewer_1 sh -c '[ "$(ls /sys/class/net)" = lo ] && ! touch /tls/ca/x && ! touch /x && ls /tls/ca' > $out/ca.log 2>/dev/null
     [ "$(tr '\n' ' ' < $out/ca.log)" = "platform.key platform.pem " ] || { cat $out/ca.log; return 1; }
-    for part in emqx worker web model devices boards db gateway site-broker site-program site-boards; do
+    for part in emqx worker web model devices boards db gateway site-broker site-program site-store site-boards; do
         ! podman inspect ${p}_${part}_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(platform-|second-|third-)?ca " || return 1
     done
     ! podman inspect ${p}_renewer_1 --format '{{range .Mounts}}{{.Name}} {{end}}' | grep -E "${p}_(second-|third-)?ca " || return 1
@@ -176,6 +184,7 @@ P
     [ "$(podman inspect ${p}_site-broker_1 --format '{{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')" = "${p}_site " ] || return 1
     [ "$(podman inspect ${p}_gateway_1 --format '{{range $n, $x := .NetworkSettings.Networks}}{{$n}} {{end}}')" = "${p}_inside " ] || return 1
     [ "$(podman exec ${p}_site-program_1 ls /sys/class/net)" = lo ] || return 1
+    [ "$(podman exec ${p}_site-store_1 ls /sys/class/net)" = lo ] || return 1
     echo "from the site: its own broker, and nothing else"
 }
 start no_way_out no_way_out; finish
@@ -231,7 +240,7 @@ start database_restarted py tests/system/restart.py -m after; finish
 start sign_in py tests/system/late_sign_in.py; start healthy py tests/system/healthy.py; finish
 
 podman ps -a > $out/containers.log 2>&1 || true
-for part in web db worker emqx boards model devices gateway site-broker site-program site-boards; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
+for part in web db worker emqx boards model devices gateway site-broker site-program site-store site-boards; do podman logs ${p}_${part}_1 > $out/$part-container.log 2>&1 || true; done
 podman logs ${p}_worker_1 2>&1 | grep -A30 Traceback > $out/worker-errors.log || true
 
 # An installation from before the renewer: the broker's and the worker's keys, good for a year, among their other secrets.

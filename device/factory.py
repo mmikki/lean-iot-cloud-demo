@@ -28,7 +28,8 @@ And for the site (docs/site.md):
   site-broker  the gateway's certificate with its key, the manufacturer's CA, and the rules it starts with
   site-program its name and password at the site's broker (site_program.py)
   site-boards  as boards, with the gateways' CA in place of the platform's. It has no second one (docs/production.md)
-  site-list, site-socket, site-state  empty, each for the one who writes there
+  site-store   as site-program, for the one that keeps the readings (site_store.py)
+  site-list, site-socket, site-state, site-readings, site-store-says  empty, each for the one who writes there
 """
 
 import base64
@@ -53,6 +54,7 @@ MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 # Who runs in each container, so that each can read its own files and no more.
 OWNER = {"db": 999, "emqx": 1000, "worker": 10001, "web": 10002, "setup": 10003, "devices": 10004, "model": 10005,
          "boards": 10007, "publisher": 10008, "gateway": 10010, "site-broker": 10011, "site-program": 10012,
+         "site-store": 10014, "site-readings": 10014, "site-store-says": 10014,
          "site-boards": 10013, "site-list": 10010, "site-socket": 10011, "site-state": 10012,
          "ca": 0, "second-ca": 0, "third-ca": 0, "cas": 0}
 PEM = ser.Encoding.PEM
@@ -169,20 +171,26 @@ def site(manufacturer, gateways) -> None:
     write_pair(OUT / "site-broker", "gateway", key, cert)
     write(OUT / "site-broker/manufacturer-ca.pem", manufacturer[1].public_bytes(PEM))
 
-    name = {who: f"_{who}-{secrets.token_hex(8)}" for who in ("forwarder", "program")}
+    name = {who: f"_{who}-{secrets.token_hex(8)}" for who in ("forwarder", "program", "store")}
     password = {who: secrets.token_urlsafe(24) for who in name}
     home = OUT / "gateway" / GATEWAY
     write(home / "forwarder.pass", password["forwarder"])
     write(home / "forwarder.json", json.dumps({"v": 1, "local": {
         "broker": "unix:/run/site/mqtt.sock", "client_id": name["forwarder"], "username": name["forwarder"],
         "password_file": f"/devices/{GATEWAY}/forwarder.pass"}, "namespaces": {"local_up": "d2c/", "local_down": "c2d/"}}))
-    write(OUT / "site-program/name", name["program"])
-    write(OUT / "site-program/password", password["program"])
+    for who in ("program", "store"):
+        write(OUT / f"site-{who}/name", name[who])
+        write(OUT / f"site-{who}/password", password[who])
 
     control = "$CONTROL/dynamic-security/v1"
     may = {"forwarder": [("subscribePattern", "d2c/#"), ("publishClientReceive", "d2c/#"), ("publishClientSend", "c2d/#")],
            "program": [("publishClientSend", control), ("publishClientSend", "d2c/site/state"),
-                       ("subscribePattern", f"{control}/response"), ("publishClientReceive", f"{control}/response")]}
+                       ("subscribePattern", f"{control}/response"), ("publishClientReceive", f"{control}/response")],
+           # Which of these it takes is the cloud's word, and it can get no others.
+           "store": [("publishClientSend", "d2c/site/batch"), ("subscribeLiteral", "c2d/site/batch/ack"),
+                     ("publishClientReceive", "c2d/site/batch/ack"),
+                     *((kind, f"d2c/+/{topic}") for topic in ("telemetry", "event")
+                       for kind in ("subscribePattern", "publishClientReceive"))]}
 
     def client(who: str) -> dict:
         salt, rounds = secrets.token_bytes(12), 101         # of a random password, so few are enough

@@ -65,7 +65,7 @@ class SiteReadings:
     def _keep(self, gateway: str, site: str, store: bytes, new: dict, now: dt.datetime) -> None:
         good, rows, apart, last = [], [], Counter(), {}
         rights = self._rights(site, [(serial, at) for _, serial, _, at, _ in new.values()])
-        for (seq, (digest, serial, rest, at, body)), (here, released) in zip(new.items(), rights, strict=True):
+        for (seq, (digest, serial, rest, at, body)), (here, released, until_now) in zip(new.items(), rights, strict=True):
             why = None if serial == gateway else "not_of_the_site" if not here else None if released else "held"
             if why is None:
                 try:
@@ -78,7 +78,8 @@ class SiteReadings:
                 last[serial] = max(at, last.get(serial, at))
                 self.saw(serial, len(rest) + len(body))     # so a crazy one behind a gateway is named
             else:
-                apart[why, serial] += 1
+                if not until_now:       # else it was on its way when its device was held or moved: no fault of anybody's
+                    apart[why, serial] += 1
             what = (f"{serial}/{rest}", at, body) if why else (None, None, None)
             rows.append((gateway, store, seq, digest, now, why, *what))
         with self.db.cursor() as c:
@@ -91,15 +92,18 @@ class SiteReadings:
         if apart:
             self._apart(gateway, apart)
 
-    def _rights(self, site: str, asked: list[tuple[str, dt.datetime]]) -> list[tuple[bool, bool]]:
-        """Of each device at its time: whether it was of this site, and whether it was released there. A little before counts
-        too, as the gateway's clock may be behind ours."""
-        return [(here, released) for here, released in self.db.execute(
-            "SELECT coalesce(bool_or(true) FILTER (WHERE t.serial IS NOT NULL), false), coalesce(bool_or(t.released), false) "
+    def _rights(self, site: str, asked: list[tuple[str, dt.datetime]]) -> list[tuple[bool, bool, bool]]:
+        """Of each device at its time: whether it was of this site, whether it was released there, and whether it had been so
+        until a moment before. A little before counts too, as the gateway's clock may be behind ours."""
+        return self.db.execute(
+            "SELECT coalesce(bool_or(true) FILTER (WHERE t.serial IS NOT NULL), false), coalesce(bool_or(t.released), false), "
+            "EXISTS (SELECT 1 FROM platform.device_time b WHERE b.serial::text = x.serial AND b.site = %s "
+            "AND b.released AND b.until BETWEEN x.at - make_interval(secs => %s) AND x.at) "
             "FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS x (serial, at, n) "
             "LEFT JOIN platform.device_time t ON t.serial::text = x.serial AND t.site = %s "
-            "AND t.since <= x.at + make_interval(secs => %s) AND (t.until IS NULL OR t.until > x.at) GROUP BY x.n ORDER BY x.n",
-            ([s for s, _ in asked], [at for _, at in asked], site, CLOCK_S))]
+            "AND t.since <= x.at + make_interval(secs => %s) AND (t.until IS NULL OR t.until > x.at) "
+            "GROUP BY x.n, x.serial, x.at ORDER BY x.n",
+            (site, CLOCK_S, [s for s, _ in asked], [at for _, at in asked], site, CLOCK_S)).fetchall()
 
     def _apart(self, gateway: str, apart: Counter) -> None:
         whose = ", ".join(f"{n} of {serial} ({WHY[why]})" for (why, serial), n in apart.most_common(5))

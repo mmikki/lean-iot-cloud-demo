@@ -40,6 +40,7 @@ flowchart LR
     W -- "end session, shut out" --> B
     S["The site's boards"] <-- "mutual TLS" --> L["The site's broker<br/>Mosquitto"]
     L <-- "a socket" --> G["Gateway<br/>iotc-ref, forwarder"]
+    L <-- "a socket" --> K[("Store<br/>the site's readings")]
     G <-- "mutual TLS" --> B
     F -. "identity" .-> S
     F -. "identity" .-> G
@@ -56,7 +57,7 @@ flowchart LR
 | **Maker** | Runs once, and for each release, without a network: makes the signing keys, and builds and signs the firmware | Gives a signing key to any other part |
 | **Publish** | Runs once for each release: checks the maker's signature with the public keys, and whom the firmware trusts, and stores it | Changes a release, or anything else |
 | **Emulated boards** | The client's firmware on FreeRTOS, in QEMU, started by its boot loader | Has a real source of random numbers: QEMU's board has none, so it gets a seed at each start |
-| **The site:** a gateway, a broker, a program and boards | Devices that reach the cloud only through one other: [site.md](site.md), section 2 | Has a way to the cloud but the gateway's own connection |
+| **The site:** a gateway, a broker, a program, a store and boards | Devices that reach the cloud only through one other: [site.md](site.md), section 2 | Has a way to the cloud but the gateway's own connection |
 
 Web and worker are the same Python project, but separate processes with
 separate database users. Somebody who breaks into the web part, which is

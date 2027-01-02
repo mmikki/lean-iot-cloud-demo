@@ -223,7 +223,7 @@ Not only the code: a mistake in the code can't break these.
 | No serial number can hold `+`, `#` or `/`, which would widen a topic | The type `platform.serial`, and again in `broker.rules()` |
 | A resent registration is stored once | Unique device and `req` |
 | Only an operator with `release` can ask for a release, a block or an unblock, also of many devices | A trigger |
-| Only an operator with `release` can ask to move a device to a site or away from one | The same trigger. Neither the web part nor the worker can make a site |
+| Only an operator with `release` can ask to move a device to a site or away from one | The same trigger. Neither the web part nor the worker can make a site. Whether its readings come from its store (`site.by_store`) is the worker's to change, for an operator with `operate` |
 | A gateway always has a site, and no device at a site is called `site` | Two checks |
 | Only a release or a letting in again can be ended halfway | A check. A hold counts for all its devices from the beginning |
 | Only an operator with `operate` can hold the whole fleet, and only one with `release` can lift that. Both are in the audit | Triggers. A hold that was lifted stays so, and one is in force at a time: a unique index |

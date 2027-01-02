@@ -30,11 +30,13 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from recon import h
 
 from .config_store import from_json
 from .health import since
 from .publish import VERSION, number
 from .restarts import FAULTY
+from .sites import BY_STORE
 
 log = logging.getLogger("web")
 STATIC = Path(__file__).parent / "static"
@@ -70,6 +72,11 @@ class LiftFleet(HoldFleet):
 
 class Move(Body):
     site: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")] | None
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class Readings(Body):
+    by_store: bool
     reason: str = Field(min_length=1, max_length=200)
 
 
@@ -282,8 +289,12 @@ ROLLOUT = ("SELECT r.id, r.version, r.no_way_back, r.first, r.at_once, extract(e
 BATCH = ("SELECT b.id, b.action, b.reason, b.per_second, b.created_by, b.created_at, b.state, b.ended_by, b.finished_at, "
          "(SELECT json_agg(json_build_object('serial', p.serial, 'state', p.state, 'result', p.result) ORDER BY p.position) "
          "FROM platform.batch_device p WHERE p.batch = b.id) AS devices FROM platform.batch b ")
+BY_STORE_HASH = h(dcbor.encode(BY_STORE))
 # Each site with its gateway, and what that said last. What is at its door is a device of ours, or nobody we know.
-SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, "
+SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, s.by_store AS wants_store, "
+         "(t.body ? 'store' AND t.body->>'readings' IS NOT NULL AND EXISTS (SELECT 1 FROM platform.config_domain f "
+         "WHERE f.serial = g.serial AND f.domain = 'fwd' AND f.status = 'ok' AND f.desired_hash = %(by_store)s)) "
+         "IS TRUE AS by_store, "
          "(t.body->>'list' IS NOT NULL AND t.body->>'list' = encode(c.desired_hash, 'hex')) AS uses_our_list, "
          "(t.body->'devices'->>'connected')::bigint AS connected, coalesce((SELECT json_agg(json_build_object("
          "'serial', r.o->>'serial', 'known', d.serial IS NOT NULL, 'site', d.site, "
@@ -386,7 +397,18 @@ def app() -> FastAPI:
     @api.get(f"{v}/sites")
     def list_sites(who: Who, limit: Limit = 50) -> list[dict]:
         with database() as db:
-            return db.execute(SITES + "ORDER BY s.name, g.serial LIMIT %s", (limit,)).fetchall()
+            return db.execute(SITES + "ORDER BY s.name, g.serial LIMIT %(most)s",
+                              {"most": limit, "by_store": BY_STORE_HASH}).fetchall()
+
+    @api.put(f"{v}/sites/{{name}}/readings", status_code=202)
+    def readings_come(who: Who, name: Serial, body: Readings) -> dict:
+        may(who, "operate")
+        with database() as db:
+            row = db.execute("SELECT serial::text FROM platform.device WHERE site = %s AND gateway ORDER BY serial LIMIT 1",
+                             (name,)).fetchone()
+            if row is None:
+                raise HTTPException(404, "No such site, or it has no gateway")
+            return ask(db, "readings", row["serial"], {"by_store": body.by_store, "reason": body.reason}, who)
 
     @api.get(f"{v}/devices/{{serial}}")
     def get_device(who: Who, serial: Serial) -> dict:

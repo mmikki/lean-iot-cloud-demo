@@ -21,11 +21,13 @@ import dcbor
 import paho.mqtt.client as mqtt
 from recon import h
 
-from demo.contract import SERIAL, Invalid, check, read_cbor
+from demo.contract import SERIAL, Invalid, cbor_as_json, check, read_cbor
 
 SOCKET, LIST = "/run/site/mqtt.sock", Path("/site/site.cbor")
 SECRETS, SEEN = Path("/run/secrets"), Path("/state/seen.json")
 REPORT = Path("/run/site/seen.json")        # what the broker's log says: site_broker.py
+STORE = Path("/say/store.cbor")          # what the store says of itself: site_store.py
+STORE_S = 60                # one that has said nothing for as long stands still, and the cloud is told of none
 CONTROL = "$CONTROL/dynamic-security/v1"
 STATE = "d2c/site/state"
 EVERY_S = 900               # a state at least this often: the cloud misses it after 40 minutes
@@ -161,8 +163,8 @@ class Seen:
         return [(s, last) for s, (last, since) in sorted(self.gone.items(), key=lambda x: (x[1][0] is not None, x[1][1]))
                 if now - since >= AWAY_S]
 
-    def state(self, uses: bytes | None, listed) -> dict:
-        """As the client's schema site/state has it."""
+    def state(self, uses: bytes | None, listed, store: dict | None = None) -> dict:
+        """As the client's schema site/state has it. `store`: what it says of itself, and which settings it uses."""
         now = self.clock()
 
         def ago(t: float) -> int:
@@ -178,7 +180,32 @@ class Seen:
                 devices[what] = len(those) - 32
         if self.denied is not None:         # otherwise we can't tell, which isn't the same as none
             devices["denied"] = {"count": self.count} | ({"last": self.last} if self.last else {})
-        return {"v": 1, "at": int(now * 1000), "list": uses and h(uses), "devices": devices}
+        return {"v": 1, "at": int(now * 1000), "list": uses and h(uses), "devices": devices} | (store or {})
+
+
+def of_the_store(file: Path = STORE, clock=time.time) -> dict | None:
+    """Its last word. None: there is no store, it stands still, or it says what it shouldn't."""
+    try:
+        with open(file, "rb") as f:
+            if clock() - os.fstat(f.fileno()).st_mtime > STORE_S:
+                return None
+            said = read_cbor(f.read(4097), 4096)
+        said = {"readings": said["readings"], "store": said["store"]}
+        check("site/state", cbor_as_json({"v": 1, "at": None, "list": None, "devices": {"connected": 0}} | said))
+        return said
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError) as e:
+        log.error("the store says what it shouldn't: %s", e)
+        return None
+
+
+def matters(said: dict | None) -> tuple:
+    """What the cloud should know at once, and not with the next state."""
+    if said is None:
+        return ()
+    s = said["store"]
+    return said["readings"], s["store"], s["set_aside"], *s["dropped"].values()
 
 
 # --- The connection to the broker ----------------------------------------------------------
@@ -246,6 +273,7 @@ class Site:
         self.uses: bytes | None = None
         self.has = broker.rules()
         self.due = self.sent = 0.0
+        self.store: dict | None = None
         self.away: set[str] = set()         # whom the last state named as away, or would have
 
     def look(self) -> None:
@@ -283,6 +311,9 @@ class Site:
                         self.soon()
         except FileNotFoundError:
             pass
+        before, self.store = self.store, of_the_store()
+        if matters(self.store) != matters(before):
+            self.soon()
         away = {s for s, _ in self.seen.away()}
         if away != self.away:
             self.away = away
@@ -295,7 +326,7 @@ class Site:
         now = time.monotonic()
         if now < self.due:
             return
-        body = dcbor.encode(self.seen.state(self.uses, self.has))
+        body = dcbor.encode(self.seen.state(self.uses, self.has, self.store))
         self.sent = now
         self.due = now + (EVERY_S if self.broker.tell(body) else 1)
 

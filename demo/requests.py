@@ -13,7 +13,7 @@ from psycopg import Connection
 from .broker import BrokerError, Emqx
 from .contract import SERIAL
 from .handlers import FIRST_CONFIG, Handlers, Send, audit, database_away, valid_domain
-from .sites import LIST, RULES
+from .sites import LIST, ONE_BY_ONE
 
 NEEDS_RELEASE = {"release", "block", "unblock", "move"}
 ACCESS = {"release", "hold", "block", "unblock"}
@@ -112,7 +112,7 @@ class Requests:
         self._access(serial, "released", args["reason"])
         site = self.handlers.sites.site_of(serial)      # none, unless it is a gateway
         with self.handlers._cloud(serial) as cloud:
-            for domain, (schema, content) in ({"fwd": (1, RULES)} if site else FIRST_CONFIG).items():
+            for domain, (schema, content) in ({"fwd": (1, ONE_BY_ONE)} if site else FIRST_CONFIG).items():
                 if domain not in cloud.devices[serial].desired and cloud.devices[serial].status.get(domain) in (None, "ok"):
                     cloud.desire(serial, domain, schema, content)
             if site:
@@ -153,6 +153,14 @@ class Requests:
         if self.handlers.sites.moved(serial):
             self.handlers.registration_ends(serial)
         return self.handlers.tell_if_stored(serial), ()
+
+    def _readings(self, serial, access, args, who):
+        """Of its site: by the store there, or one by one. The settings follow, step by step (demo/sites.py)."""
+        site = self.handlers.sites.site_of(serial)
+        if site is None:
+            raise Refused("It is no gateway of a site")
+        self.db.execute("UPDATE platform.site SET by_store = %s WHERE name = %s", (args["by_store"], site))
+        return [], ()
 
     def _configure(self, serial, access, args, who):
         domain, schema, content = args["domain"], args["schema"], args["content"]

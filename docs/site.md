@@ -1,6 +1,6 @@
 # A site behind one gateway: the design
 
-**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. The readings come from a store on a disk since 2027-01-02 (sections 4.1 and 5.5). A view of them within a second is the next step (section 11).
+**Status:** agreed and built on 2026-12-30, both the cloud's side and the site. The readings come from a store on a disk since 2027-01-02 (sections 4.1 and 5.5), and within a second while somebody is looking (section 5.7).
 
 **For** whoever reads or changes this part of the demo. It carries out two documents of the client, which say why a site has a gateway and what it must do:
 [site-gateway.md](https://github.com/mmikki/lean-c-iot-client/blob/v0.12.0/docs/site-gateway.md), the architecture, and
@@ -107,7 +107,9 @@ A state goes at once when somebody comes or goes, when one has been away for fiv
 It does what section 4 of the contract says, in one file: [site_store.py](../device/site_store.py). It keeps the readings in SQLite.
 
 - **On the disk first.** The local broker may forget a reading only when the store has written it. What comes within a tenth of a second is written at once, as a disk wears out by writes.
-- **Which readings, and how long each waits for others,** is the cloud's word: the domain `readings` on the gateway. The demo says 5 seconds for telemetry and a quarter of a second for events, because somebody may be looking at the chart. Ten minutes would save most of the messages.
+- **Which readings, and how long each waits for others,** is the cloud's word: the domain `readings` on the gateway. The demo says a minute for telemetry (`SITE_WAIT_S`), and a quarter of a second for events and while the site is live (section 5.7). On a link that costs money, ten minutes would save more messages.
+- **New readings first.** There are three queues, and the store always sends from the first that has something: the new ones, those of the last hour that are late, and the older ones. So after an outage a new reading passes the backlog, and so does an event.
+- **The link must not fill,** or a new reading waits in the modem behind old ones. At first 14,000 bytes may be on their way, and late and old readings may be half of them. An answer within a second allows 1,000 more, up to 56,000. A slower one halves them, down to 4,000. Where the quickest answer of the last ten minutes took over half a second, as over a satellite, twice that counts in place of the second. A batch without an answer for 10 seconds isn't counted any more.
 - **At most 16,000 bytes in a batch and 4 batches on their way.** So a new board's registration always has room.
 - **No answer:** the same bytes again after 30 s, then after twice as long each time, up to 15 minutes. If nobody at the site took the batch, as while the gateway starts, it goes again after a second.
 - **One that the cloud never answers, while it answers others,** is split in two, again and again. The reading at fault is then set aside, and the rest goes on.
@@ -222,6 +224,22 @@ A gateway's store sends many readings in one message, and deletes them when the 
 
 **A few readings count twice** in both directions: those from the seconds in which both take them. **Rules that an operator has changed by hand stay,** and the cloud then doesn't switch by itself.
 
+### 5.7 Live: within a second, while somebody is looking
+
+An operator presses **Live for 15 minutes** on the page **Sites**, or beside the chart of a site's device. Or `PUT /sites/{name}/live`, for up to an hour.
+
+1. **The cloud sends the gateway a time** (`live_until`) in the domain `readings`. Until then, the store lets a reading wait for a quarter of a second only.
+2. **It ends by itself, at the site.** Nobody has to remember it, and nothing is sent for it, so it also ends while the link is cut. A gateway whose clock isn't set can't tell the time, and stays live until it is set.
+3. **The page says** *Live as soon as the site knows*, and then *Live*, when the site's state names these settings.
+
+**It makes the way fast, not the devices.** A device that measures every 5 seconds still does.
+
+**Each press is a change of the gateway's configuration,** and counts against its limit: 15 at once, and then one each 10 minutes. So nobody can wear out the gateway's storage with it. A press can also take half a minute to count, if the gateway has just confirmed many other changes.
+
+**Why a button, and not by itself when a page is open:** each page that is opened or closed would change the gateway's configuration, and a page that somebody forgot would cost messages for days.
+
+**It can't be had** while the readings come one by one, as each comes at once then, nor with settings that somebody wrote by hand: those stay as they are.
+
 ## 6. What the cloud can't see
 
 - **At once, which boards are connected.** A board counts as connected while its gateway is. The page **Sites** names those that haven't been there for five minutes. A command to a board that is unplugged isn't answered, and expires.
@@ -257,6 +275,9 @@ Before it was built, and the two about subscriptions and the cut link while buil
 | The same, granted by a second, empty set of rules beside the plugin's | It hears nothing. Once it is on the list, its next registration passes |
 | With it all built: the gateway's link cut for 75 seconds, while a board sends a reading each second | None of 106 was lost. The 74 from the cut came within a second after it, with that time |
 | The same with the store (2027-01-02): the link cut for about a minute, and the store started again meanwhile. 20 numbered readings a second, and 10,000 more | None of 880 and of 10,000 was missing or there twice, each with its own time. All came within 2 seconds. A new device's registration took 0.1 s |
+| Live (2027-01-02), 20 numbered readings a second, from the device to the cloud's database | Half of them within 0.21 s, and all within 0.37 s |
+| The same just after a cut, with 10,000 readings waiting | The same: 0.21 s and 0.39 s. The backlog took 10 s, as it leaves room for them. Without that it took 2 s |
+| A link of 150 kbit/s, calculated and not real, with a backlog of 3,600 readings and a new one each second | No new one took 2 seconds, and the backlog came within the same minute |
 | The same with 5,000 readings in a fifth of a second, and room for 1,000 in the local broker's queue | The broker dropped 2,854, after it had acknowledged them. So the queue is 10,000 now |
 | Two boards with one identity, the second a copy of `FW-0102` with its storage. The client's wait after it is pushed out was set to its least, 30 to 60 seconds, and is 5 to 10 minutes otherwise (2026-12-31) | They took turns. The cloud had four registrations within three minutes, each with a new request ID |
 | A socket in a volume, between two containers without a common network, each with its own user | Works, if whoever makes the socket lets others write to it. So the passwords at the local broker count, as they should |
@@ -276,13 +297,14 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 | 6 | The boards refuse a genuine gateway that isn't theirs | [other_gateway.py](../tests/system/other_gateway.py), at the site's address: with another gateway's name, or a certificate of the manufacturer's CA, no board says a word of MQTT. With the right one they do |
 | 2 | The link is cut for over 40 seconds, and the store is started again meanwhile. No reading is missing and none counts twice | [store_cut.py](../tests/system/store_cut.py): each reading has a number, and the time that it had at the site |
 | 3 | A new device registers while 10,000 readings come in | `store_cut.py`: within two seconds after the link is back |
+| + | While the site is live, a reading is in the cloud's database within 1.5 seconds. Beside a backlog, within 2 | `store_cut.py` |
 | + | The boards can't reach the cloud directly | `no_way_out` in [test.sh](../test.sh), from their container: no way to any part of the cloud |
 | + | The site goes on with its last list | [site_alone.py](../tests/system/site_alone.py): the gateway is stopped and its storage deleted, and the local broker restarted. The site still holds one device, and lets another speak |
 | + | `stored` never comes before the list | `site_alone.py`: the site program is stopped, and a board released. It stays held until the program is back |
 | + | A device reaches nothing but its own topics at the site | `test_site.py`: `a_device_reaches_nothing_but_its_own` |
 | + | The cloud is told who isn't there, and of a refused message | `test_site.py`: `the_cloud_is_told_who_isnt_there`, `the_cloud_is_told_of_a_message_that_the_site_refused`. How the log is read: [test_site_broker.py](../tests/unit/test_site_broker.py) |
 
-**The store alone** is in [test_site_store.py](../tests/unit/test_site_store.py): a full disk, a damaged file, a power cut, a copy, and a cloud that never answers. The cloud's side of it, with a store in the test: [test_site_readings.py](../tests/system/test_site_readings.py), and the switch in [test_site_switch.py](../tests/system/test_site_switch.py).
+**The store alone** is in [test_site_store.py](../tests/unit/test_site_store.py): a full disk, a damaged file, a power cut, a copy, a cloud that never answers, and a slow link with a backlog. The cloud's side of it, with a store in the test: [test_site_readings.py](../tests/system/test_site_readings.py), and the switch in [test_site_switch.py](../tests/system/test_site_switch.py).
 
 **With a gateway in Python,** `test_sites.py` also has `stored` and the list, the way of commands and orders, a held board, one that is shut out, a held gateway, a move, a batch, and what no gateway should send. Tests 1 and 4 repeat the main ones with the real programs.
 
@@ -294,10 +316,9 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 | **B** | The site: the three programs, the boards, the page, the other tests | It changes nothing in who may do what |
 | **C** | The cloud takes batches, with a store in Python | It could be tested before there was a store |
 | **D** | The store, and the switch to it | The old way ends only when the new one works |
+| **E** | New readings first, and live | No reading may be lost before one is made fast |
 
 ## 11. Not in it
-
-**The view within a second** is the next step: the store then has a shorter wait while somebody looks (`live_until`), and sends new readings before old ones (the contract, sections 4.6 and 4.7). Until then, it sends the oldest first. So after a long outage a new reading, and an event too, waits until the backlog is gone.
 
 A second gateway, a technician's approval, signed commands, limits for each device, a TPM and hardening. The architecture has all of them. It also can't show a mobile network or a gateway's real load.
 

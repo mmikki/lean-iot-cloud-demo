@@ -108,6 +108,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | SITE-10 | M | 5 | The cloud takes a site's readings in batches, counts each once by what its device was at the reading's time, and confirms only what it has stored. |
 | SITE-11 | M | 5 | While a site has no link to the cloud, its store keeps the readings on a disk. Afterwards none is missing, and a new device needn't wait for them. |
 | SITE-12 | M | 5 | The cloud lets the store take over only when the site says that it uses it, and an operator can go back from afar. |
+| SITE-13 | M | 5 | While an operator has a site live, its new readings are in the cloud within two seconds, also while a backlog comes in. It ends by itself after an hour at most. |
 
 ### Registration, commands and telemetry
 

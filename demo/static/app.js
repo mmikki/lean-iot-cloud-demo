@@ -102,15 +102,27 @@ async function lookAtFleet() {
     fleet.untold ? `${fleet.untold} connected devices haven't been told yet, and are refused. ` : "", el("a", { href: "#/" }, "Lift it"));
 }
 let refresh = async () => {};
+let pace = 2000;    // how often a page is loaded again: twice as often while it shows a live site
+const LIVE_MIN = 15;
+// Whether a site is live, and the buttons for it. `known`: its store has said so.
+function liveness(site, until, known) {
+  const button = (minutes, label, done) => el("button", { disabled: !session.can_operate, onclick: doing(() =>
+    ask("PUT", `/sites/${encodeURIComponent(site)}/live`, { minutes }, done)) }, label);
+  const on = (label) => button(LIVE_MIN, label, `${site} will be live for ${LIVE_MIN} minutes`);
+  return until ? [state(known ? "good" : "warn", known ? "Live: readings come within a second" : "Live as soon as the site knows"),
+    ` until ${new Date(until).toLocaleTimeString()} `, on(`${LIVE_MIN} minutes from now`), " ", button(0, "End live", `${site} is no longer live`)]
+    : ["A reading can take a minute to come, as the site sends many at once. ", on(`Live for ${LIVE_MIN} minutes`)];
+}
 function page(title, parts, load) {
   const mine = ++view;
+  pace = 2000;
   main.replaceChildren(el("h1", {}, title), ...parts.map((p) => p.node));
   refresh = async () => { if (mine === view) { await lookAtFleet(); await load(); } };
   clearTimeout(timer);
   const again = async () => {
     if (mine !== view) return;
     try { await refresh(); } catch (e) { if (session) toast(e.message); }
-    if (mine === view && session) timer = setTimeout(again, 2000);
+    if (mine === view && session) timer = setTimeout(again, pace);
   };
   again();
 }
@@ -265,6 +277,7 @@ function sitesPage() {
       s.heard_at ? el("p", {}, s.by_store ? state("good", "Its readings come from its store")
         : state("warn", s.wants_store ? "Its readings come one by one, until its store has taken over" : "Its readings come one by one. A cut link loses some"), " ",
       way(s)) : null,
+      s.by_store ? el("p", {}, ...liveness(s.name, s.live_until, s.live)) : null,
       s.store ? el("p", {}, s.store.waiting ? `${s.store.waiting} readings wait in its store, the oldest for ${lasting(s.store.oldest_s)}` : "No reading waits in its store",
         ` · ${s.store.used_pct} % full`) : null,
       s.apart ? el("p", {}, state("warn", `${s.apart} readings don't count, and are kept apart`), ". They were of a device that was held or not of this site, or unreadable. The gateway's alarm says whose") : null,
@@ -281,6 +294,7 @@ function sitesPage() {
   }) : el("p", { class: "quiet" }, "No sites")));
   page("Sites", [about, list], async () => {
     const sites = await api("GET", "/sites?limit=200");
+    pace = sites.some((s) => s.live_until) ? 1000 : 2000;
     const devices = await Promise.all(sites.map((s) => api("GET", `/devices?limit=200&site=${encodeURIComponent(s.name)}`)));
     list.show(sites.map((s, i) => ({ ...s, devices: devices[i] })));
   });
@@ -456,7 +470,7 @@ function devicePage(serial) {
   const metric = el("select", { "aria-label": "Which reading", onchange: () => refresh() }, el("option", { value: "temp_mc" }, "Temperature"));
   const minutes = el("select", { "aria-label": "Period", onchange: () => refresh() },
     ...[[10, "10 minutes"], [60, "Hour"], [1440, "Day"], [10080, "Week"]].map(([v, t]) => el("option", { value: v }, t)));
-  const telemetry = part("Telemetry", (s) => chart(s));
+  const telemetry = part("Telemetry", ([s, site, until, known]) => [site ? el("p", {}, ...liveness(site, until, known)) : "", ...[chart(s)].flat()]);
   telemetry.node.insertBefore(el("div", { class: "row" }, minutes, metric), telemetry.node.lastChild);
 
   const config = configuration(path, can);
@@ -464,7 +478,7 @@ function devicePage(serial) {
   page(serial, [open, now, place, how, telemetry, commands, config, software, reg], async () => {
     const [d, c, k, o, f, t, a, h] = await Promise.all([api("GET", path), api("GET", `${path}/commands?limit=10`), api("GET", `${path}/config`), api("GET", `${path}/orders?limit=10`), api("GET", "/releases?limit=200"),
       api("GET", `${path}/telemetry?name=${encodeURIComponent(metric.value)}&minutes=${minutes.value}&points=${MOST_POINTS}`), api("GET", "/alarms?limit=200"), api("GET", `${path}/health-reports?limit=20`)]);
-    now.show(d); place.show({ site: d.site, gateway: d.gateway }); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show([k, goesOn(h[0], "config_waits")]); telemetry.show(t);
+    now.show(d); place.show({ site: d.site, gateway: d.gateway }); how.show([{ health: d.health, online: d.online, access: d.access }, h]); software.show(d, o, f); reg.show(d.registration); commands.show(c); config.show([k, goesOn(h[0], "config_waits")]); telemetry.show([t, d.site, d.live_until, d.live]); pace = d.live_until ? 1000 : 2000;
     open.show(a.filter((x) => x.serial === serial));
     for (const n of t.names) if (![...metric.options].some((o) => o.value === n)) metric.append(el("option", { value: n }, unit(n)[0]));
   });

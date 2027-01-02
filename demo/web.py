@@ -80,6 +80,10 @@ class Readings(Body):
     reason: str = Field(min_length=1, max_length=200)
 
 
+class Live(Body):
+    minutes: int = Field(ge=0, le=60)
+
+
 class NewCommand(Body):
     do: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,32}$")
     on: bool | None = None
@@ -236,6 +240,14 @@ def may(who: dict, what: str) -> None:
         raise HTTPException(403, f"{who['name']} doesn't have the authority to {what}")
 
 
+def gateway_of(db, site: str) -> str:
+    row = db.execute("SELECT serial::text FROM platform.device WHERE site = %s AND gateway ORDER BY serial LIMIT 1",
+                     (site,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "No such site, or it has no gateway")
+    return row["serial"]
+
+
 def the_device(db, serial: str) -> None:
     if db.execute("SELECT 1 FROM platform.device WHERE serial = %s", (serial,)).fetchone() is None:
         raise HTTPException(404, "No such device")
@@ -290,8 +302,13 @@ BATCH = ("SELECT b.id, b.action, b.reason, b.per_second, b.created_by, b.created
          "(SELECT json_agg(json_build_object('serial', p.serial, 'state', p.state, 'result', p.result) ORDER BY p.position) "
          "FROM platform.batch_device p WHERE p.batch = b.id) AS devices FROM platform.batch b ")
 BY_STORE_HASH = h(dcbor.encode(BY_STORE))
+# When a site is live, and whether its store has said that it knows: of a site `s`, its gateway `g` and its state `t`.
+LIVE = ("CASE WHEN s.live_until > now() THEN s.live_until END AS live_until, "
+        "(s.live_until > now() AND EXISTS (SELECT 1 FROM platform.config_domain r WHERE r.serial = g.serial "
+        "AND r.domain = 'readings' AND t.body->>'readings' = encode(r.desired_hash, 'hex'))) IS TRUE AS live, ")
 # Each site with its gateway, and what that said last. What is at its door is a device of ours, or nobody we know.
 SITES = ("SELECT s.name, g.serial AS gateway, t.received_at AS heard_at, s.by_store AS wants_store, "
+         f"{LIVE}"
          "(t.body ? 'store' AND t.body->>'readings' IS NOT NULL AND EXISTS (SELECT 1 FROM platform.config_domain f "
          "WHERE f.serial = g.serial AND f.domain = 'fwd' AND f.status = 'ok' AND f.desired_hash = %(by_store)s)) "
          "IS TRUE AS by_store, "
@@ -404,11 +421,16 @@ def app() -> FastAPI:
     def readings_come(who: Who, name: Serial, body: Readings) -> dict:
         may(who, "operate")
         with database() as db:
-            row = db.execute("SELECT serial::text FROM platform.device WHERE site = %s AND gateway ORDER BY serial LIMIT 1",
-                             (name,)).fetchone()
-            if row is None:
-                raise HTTPException(404, "No such site, or it has no gateway")
-            return ask(db, "readings", row["serial"], {"by_store": body.by_store, "reason": body.reason}, who)
+            return ask(db, "readings", gateway_of(db, name), {"by_store": body.by_store, "reason": body.reason}, who)
+
+    @api.put(f"{v}/sites/{{name}}/live", status_code=202)
+    def live(who: Who, name: Serial, body: Live) -> dict:
+        may(who, "operate")
+        with database() as db:
+            gateway = gateway_of(db, name)
+        # A change of the gateway's configuration, so it counts as one (db/schema.sql, platform.check_changes).
+        with refusals.limited(who, gateway), database() as db:
+            return ask(db, "live", gateway, {"domain": "readings", "minutes": body.minutes}, who)
 
     @api.get(f"{v}/devices/{{serial}}")
     def get_device(who: Who, serial: Serial) -> dict:
@@ -419,6 +441,12 @@ def app() -> FastAPI:
             device["registration"] = db.execute(
                 "SELECT r.req, r.body, r.received_at, r.answer, r.answered_at FROM platform.registration r "
                 "JOIN platform.device d ON d.registration = r.id WHERE d.serial = %s", (serial,)).fetchone()
+            live = db.execute(f"SELECT {LIVE} s.name FROM platform.site s "
+                              "JOIN platform.device g ON g.site = s.name AND g.gateway "
+                              "LEFT JOIN platform.site_state t ON t.gateway = g.serial "
+                              "WHERE s.name = %s ORDER BY g.serial LIMIT 1",
+                              (device["site"],)).fetchone() or {"live_until": None, "live": False}
+            device |= {k: live[k] for k in ("live_until", "live")}
         return device
 
     @api.post(f"{v}/devices/{{serial}}/access", status_code=202)

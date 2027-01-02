@@ -5,7 +5,7 @@ import json
 
 import dcbor
 import pytest
-from site_store import MOST_BATCH, Disk, Got, Sender, match, settings, wait_of
+from site_store import MOST_BATCH, MOST_WINDOW, WINDOW, Disk, Got, Sender, match, settings, wait_of
 
 from demo.contract import Invalid, cbor_as_json, check
 
@@ -89,23 +89,165 @@ def test_a_reading_waits_for_others_and_is_deleted_only_with_the_answer(disk, cl
 def test_an_event_hardly_waits(disk, cloud):
     disk.take([got(value=1), got(value=2, rest="event")])
     assert cloud.step(0.2) == []
-    assert values(cloud.step(0.1)[0]) == [1, 2]
+    assert values(cloud.step(0.1)[0]) == [2, 1]         # the one that is due first, and what fits with it
 
 
 def test_a_backlog_goes_in_full_batches_four_at_a_time(disk, cloud):
+    """However fast the link is: the rest of the forwarder's window is the devices'."""
+    cloud.sender.window = 10 * MOST_BATCH
     disk.take([got(value=n) for n in range(5000)])
-    sent = cloud.step()
+    sent = cloud.step(5)
     assert len(sent) == 4 and all(len(b) > 0.9 * MOST_BATCH for b in cloud.sent)
     assert sum(map(values, sent), []) == list(range(sum(len(b["readings"]) for b in sent)))
     assert cloud.step(1) == []
     cloud.answers(sent[2])
     assert len(cloud.step()) == 1
-    seen = sum(map(values, sent), []) + values(dcbor.decode(cloud.sent[-1]))
-    while new := [dcbor.decode(b) for b in cloud.sent if dcbor.decode(b)["id"] in cloud.sender.flights]:
-        for b in new:
+
+
+def test_a_backlog_comes_whole_and_faster_while_the_answers_are_quick(disk, cloud, clock):
+    disk.take([got(value=n) for n in range(5000)])
+    clock.now += 7200
+    seen, steps = [], 0
+    sent = cloud.step()
+    while sent:
+        steps += 1
+        clock.now += 0.1
+        for b in sent:
             cloud.answers(b)
-        seen += sum(map(values, cloud.step(5)), [])
-    assert sorted(seen) == list(range(5000)) and disk.waiting == 0
+            seen += values(b)
+        sent = cloud.step()
+    assert seen == list(range(5000)) and disk.waiting == 0
+    assert steps < 40 and len(cloud.sent[-2]) > 0.9 * MOST_BATCH
+
+
+def kinds(cloud):
+    """Bytes on their way: in all, and of old readings."""
+    return [sum(len(f.body) for f in cloud.sender.flights.values() if f.old or not old) for old in (False, True)]
+
+
+def test_a_new_reading_passes_a_backlog(disk, cloud, clock):
+    """After an outage: without this a new one waited behind 20,000 old ones."""
+    disk.take([got(value=n) for n in range(20000)])
+    clock.now += 7200
+    disk.take([got("SN-2", -1)])
+    assert all(-1 not in values(b) for b in cloud.step())           # its wait isn't over
+    disk.take([got("SN-3", -2, "event")])
+    [b] = cloud.step(0.3)
+    assert values(b) == [-2, -1]                                    # at once, though old ones are on their way
+
+
+def test_what_was_just_missed_goes_before_the_history(disk, cloud, clock):
+    disk.take([got(value=n) for n in range(300)])
+    clock.now += 7200
+    disk.take([got(value=n) for n in range(1000, 1300)])
+    clock.now += 60
+    disk.take([got(value=5000, rest="event")])
+    order = []
+    while sent := cloud.step(0.25):
+        for b in sent:
+            order += values(b)
+            cloud.answers(b)
+    assert order == [5000, *range(1000, 1300), *range(300)]
+
+
+def test_old_ones_take_half_of_what_may_be_on_its_way(disk, cloud, clock):
+    assert WINDOW == 14000 and MOST_WINDOW == 56000
+    disk.take([got(value=n) for n in range(20000)])
+    clock.now += 7200
+    cloud.step()
+    assert 0.8 * WINDOW / 2 < kinds(cloud)[1] <= WINDOW / 2
+    disk.take([got("SN-2", n) for n in range(1000)])
+    cloud.step()
+    assert 0.8 * WINDOW < kinds(cloud)[0] <= WINDOW
+
+
+def one_batch(cloud, disk, took):
+    disk.take([got(rest="event")])
+    [b] = cloud.step(0.3)
+    cloud.clock.now += took
+    cloud.answers(b)
+    return cloud.sender.window
+
+
+def test_how_much_is_on_its_way_follows_the_answers(disk, cloud):
+    assert one_batch(cloud, disk, 0.2) == WINDOW + 1000
+    assert one_batch(cloud, disk, 1.5) == (WINDOW + 1000) // 2
+    assert [one_batch(cloud, disk, 3) for _ in range(5)][-1] == 4000
+    assert [one_batch(cloud, disk, 0.2) for _ in range(60)][-1] == MOST_WINDOW
+
+
+def test_a_far_link_isnt_a_slow_one(disk, cloud):
+    """Over a satellite the best answer takes longer than half a second."""
+    assert one_batch(cloud, disk, 0.9) == WINDOW + 1000
+    assert one_batch(cloud, disk, 1.7) == WINDOW + 2000
+    assert one_batch(cloud, disk, 1.9) == (WINDOW + 2000) // 2
+
+
+def test_a_full_link_never_becomes_the_measure(disk, cloud, clock):
+    """What is slow is told by the quickest answer of the last ten minutes, and not by whichever came after it was forgotten."""
+    assert one_batch(cloud, disk, 0.6) == WINDOW + 1000
+    for _ in range(40):
+        one_batch(cloud, disk, 0.7)
+        clock.now += 30
+        before = cloud.sender.window
+        assert one_batch(cloud, disk, 1.6) == max(4000, before // 2)
+    for _ in range(25):             # the way is another one now, over a satellite
+        clock.now += 30
+        one_batch(cloud, disk, 1.6)
+    before = cloud.sender.window
+    assert one_batch(cloud, disk, 1.6) == before + 1000
+
+
+def test_a_large_reading_goes_whatever_the_window_is(disk, cloud, clock):
+    cloud.sender.window = 4000
+    disk.take([got(value=b"x" * 15000), got(value=b"y" * 15000)])
+    clock.now += 7200
+    [b] = cloud.step()
+    cloud.answers(b)
+    assert len(cloud.step()) == 1
+
+
+def test_batches_that_are_never_answered_dont_stop_the_rest(disk, cloud, clock):
+    """A lost one isn't on the link any more. If its bytes counted for ever, nothing else would be sent, and so none be found
+    at fault."""
+    disk.take([got(value=n) for n in range(150)])
+    [b] = cloud.step(5)
+    cloud.sender.window = 4000
+    disk.take([got("SN-2", -1, "event")])
+    assert cloud.step(1) == []
+    assert values(cloud.step(12)[0]) == [-1]
+
+
+def test_new_ones_are_seen_at_once_on_a_slow_link_with_a_backlog(disk, cloud, clock):
+    """150 kbit/s, and 0.1 s each way: an hour without the link, and a reading a second since."""
+    for n in range(36):
+        disk.take([got(value=n * 100 + i) for i in range(100)])
+        clock.now += 100
+    cloud.sender.topics = {"+/telemetry": 250}
+    clock.now += 7200
+    free, under_way, late, came = clock.now, [], [], {}
+    for tick in range(1200):
+        if tick % 20 == 0:
+            disk.take([got("SN-2", -tick - 1)])
+            came[-tick - 1] = clock.now
+        n = len(cloud.sent)
+        cloud.step(0.05)
+        for body in cloud.sent[n:]:
+            free = max(free, clock.now) + len(body) * 8 / 150_000
+            under_way.append((free + 0.2, dcbor.decode(body)))
+        for _, b in [x for x in under_way if x[0] <= clock.now]:
+            late += [clock.now - came[v] for v in values(b) if v in came]
+            cloud.answers(b)
+        under_way = [x for x in under_way if x[0] > clock.now]
+    assert len(late) >= 58 and max(late) < 2 and sorted(late)[len(late) // 2] < 1.2
+    assert disk.waiting < 5                 # and the backlog came meanwhile
+
+
+def test_a_clock_that_is_set_back_stops_nothing(disk, cloud, clock):
+    disk.take([got(value=1)])
+    clock.now -= 86400
+    disk.take([got(value=2)])
+    assert sorted(sum((values(b) for b in cloud.step() + cloud.step(5)), [])) == [1, 2]
 
 
 def test_without_an_answer_the_same_bytes_go_again_and_more_and_more_seldom(disk, cloud):
@@ -189,7 +331,8 @@ def test_after_a_power_cut_all_is_there_and_no_name_comes_twice(tmp_path, clock)
         disk = Disk(tmp_path / "store.db", 10_000_000, clock)
         cloud = Cloud(disk, clock)
         disk.take([got(value=life)])
-        [b] = cloud.step(5)
+        clock.now += 60
+        [b] = cloud.step()
         names.append((b["store"], b["id"], b["readings"][-1][0]))
         if life == 1:
             cloud.answers(b)            # it has those of both lives
@@ -276,13 +419,33 @@ def test_the_delay_is_of_new_readings_only(disk, cloud, clock):
     assert cloud.sender.delay_ms() is None
 
 
-def test_the_clouds_settings():
-    good = {"topics": {"+/telemetry": {"wait_ms": 600000, "live_ms": 250}, "+/event": {"wait_ms": 250}}}
-    assert settings(dcbor.encode(good)) == {"+/telemetry": 600000, "+/event": 250}
+def test_the_clouds_settings(clock):
+    good = {"topics": {"+/telemetry": {"wait_ms": 600000, "live_ms": 250}, "+/event": {"wait_ms": 300}}}
+    normal, live = {"+/telemetry": 600000, "+/event": 300}, {"+/telemetry": 250, "+/event": 300}
+    assert settings(dcbor.encode(good)).waits(clock.now) == normal
+    until_then = settings(dcbor.encode(good | {"live_until": int(clock.now) + 60}))
+    assert [until_then.waits(clock.now + s) for s in (0, 59, 60)] == [live, live, normal]
+    assert until_then.waits(1000.0) == live             # a clock that isn't set can't tell
     for wrong in ({}, {"topics": {}}, {"topics": {"+/#": {"wait_ms": 1}}}, {"topics": {"site/batch": {"wait_ms": 1}}},
-                  {"topics": {"+/register": {"wait_ms": 1}}}, {"topics": {"+/+": {"wait_ms": 1}}}, {"x": 1}):
+                  {"topics": {"+/register": {"wait_ms": 1}}}, {"topics": {"+/+": {"wait_ms": 1}}}, {"x": 1},
+                  good | {"live_until": "soon"}):
         with pytest.raises(Invalid):
             settings(dcbor.encode(wrong))
+
+
+def test_what_waited_goes_at_once_when_the_site_becomes_live(disk, cloud, clock):
+    cloud.sender.topics = {"+/telemetry": 60000}
+    for n in range(30):
+        disk.take([got(value=n)])
+        assert cloud.step(1) == []
+    cloud.sender.topics = {"+/telemetry": 250}
+    first = cloud.step()
+    assert sorted(sum(map(values, first), [])) == list(range(30))
+    disk.take([got(value=100)])
+    assert values(cloud.step(0.3)[0]) == [100]
+    cloud.sender.topics = {"+/telemetry": 60000}        # and it is over
+    disk.take([got(value=101)])
+    assert cloud.step(20) == [] and values(cloud.step(41)[-1]) == [101]
 
 
 @pytest.mark.parametrize("filter_, topic, fits", [

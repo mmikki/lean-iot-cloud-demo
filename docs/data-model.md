@@ -80,9 +80,10 @@ sent a check before, and since then neither a check nor a registration came for 
 puts its next check off after each answer. `device.quiet_at` remembers that a person was told: an alarm that is closed doesn't come
 again for the same silence.
 
-**A device at a site** ([site.md](site.md)) comes by its site's gateway. `registration.via` of its newest registration is the way
-back to it, for everything we send. Its `online` follows the gateway's: nobody tells the cloud whether the device itself is
-connected. `device.unlisted_at` is when a list took its release back at the site, so that an older word of the site doesn't count.
+**A device at a site** ([site.md](site.md)) comes by its site's gateway. `registration.via` of its newest registration is the
+way back to it, for everything we send. Its `online` follows the gateway's. Which devices haven't been at the site for five
+minutes is in `site_state.body`, and changes nothing here. `device.unlisted_at` is when a list took its release back at the
+site, so that an older word of the site doesn't count.
 
 ### Restarts
 

@@ -68,7 +68,9 @@ For the devices of a site, which come through its gateway ([site.md](site.md)). 
 | Hold or shut out: the cloud at once, then the list | `message()` in handlers.py, whatever the gateway does | `test_sites`: `a_held_device_is_held_whatever_its_site_does`, `one_that_is_shut_out_is_off_the_list` |
 | Release many in one change of the list | `step()`: every half a second, if anything has changed | `test_sites`: `many_releases_make_few_lists` |
 | Alarm when the site uses another list than ours, or says nothing for 40 minutes | `look()` | `test_sites`: `the_list_is_the_clouds_own`, `a_site_that_says_nothing_any_more` |
-| **Notice at a site: which devices are connected, one that tries another's topic, two with one identity** | **Not done.** Only the site's own broker sees it, and the contract has no place for it yet: site.md, section 6 | |
+| Show which devices of a site aren't there | `GET /sites`, and the page **Sites**, from the site's state: after five minutes | `test_site`: `the_cloud_is_told_who_isnt_there`. `test_sites`: `the_page_can_show_who_isnt_there` |
+| Alarm when the site's broker refuses more messages of the site's devices | `denied()`: the alarm `denied_at_site` on the gateway | `test_site`: `the_cloud_is_told_of_a_message_that_the_site_refused`. `test_sites`: `what_the_sites_broker_refused_is_an_alarm` |
+| **Notice two devices with one identity at a site** | **Not done.** The cloud has their registrations, one every 5 to 10 minutes without end, and raises no alarm: site.md, section 6 | |
 | **Take the readings in batches, each once** | **Not done.** They come one by one, and late or not at all after a cut link: site.md, section 1 | |
 | Show the devices at a site's door, so that somebody can approve them | `GET /sites`, and the page **Sites** | `test_site`: `one_that_isnt_on_the_list_is_mute_and_the_cloud_is_told`, `a_device_that_is_moved_here_registers_and_one_that_is_taken_away_is_mute`, `tests/browser.py` |
 | **Take a technician's changes to the list** | **Not done.** They are an alarm, and the list can only be sent again | |

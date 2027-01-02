@@ -5,7 +5,19 @@ import json
 import time
 
 import pytest
-from at_site import GATEWAY, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, one_more_device, seen, the_site
+from at_site import (
+    GATEWAY,
+    HOST,
+    LISTED_S,
+    REFUSED,
+    TAKEN,
+    AtSite,
+    gateway_is_released,
+    on_the_list,
+    one_more_device,
+    seen,
+    the_site,
+)
 from conftest import until
 
 ONE, TWO, DOOR = "FW-0101", "FW-0102", "FW-0103"
@@ -140,7 +152,54 @@ def test_a_device_that_is_moved_here_registers_and_one_that_is_taken_away_is_mut
         assert cloud.releaser.ask("PUT", "/devices/T-SITE-3/site", {"site": None, "reason": "a test"})[0] == "done"
         d.comes_again()
         assert d.says("d2c/T-SITE-3/register") == REFUSED
-    until(lambda: on_the_list(cloud, "T-SITE-3") is False)
+    until(lambda: on_the_list(cloud, "T-SITE-3") is False, timeout=LISTED_S)
+
+
+def test_the_cloud_is_told_who_isnt_there(cloud):
+    """After five minutes, which are ten seconds here."""
+    def away(serial):
+        return next((a for a in the_site(cloud)["away"] if a["serial"] == serial), None)
+    with one_more_device(cloud, "T-SITE-5"):
+        assert until(lambda: away("T-SITE-5"), timeout=30)["last_at"] is None
+        with AtSite("T-SITE-5"):
+            until(lambda: not away("T-SITE-5"), timeout=15)
+        assert until(lambda: away("T-SITE-5"), timeout=30)["last_at"]
+    until(lambda: not away("T-SITE-5"), timeout=15)
+
+
+def test_the_cloud_is_told_of_a_message_that_the_site_refused(cloud):
+    """Mosquitto's own log says so. Whoever isn't on the list isn't counted: it is at the door."""
+    with one_more_device(cloud, "T-SITE-6", "released"), AtSite("T-SITE-6") as d, AtSite("T-DOOR-2") as other:
+        until(lambda: d.says("d2c/T-SITE-6/telemetry") == TAKEN)
+        time.sleep(1.5)     # what is refused within a second after a new rule isn't counted: site_program.py, RULE_S
+        assert other.says("d2c/T-DOOR-2/register") == REFUSED
+        assert d.says("d2c/FW-0101/telemetry") == REFUSED
+        told = until(lambda: (n := the_site(cloud)["denied"]) and n["last"][:1] == ["T-SITE-6"] and n, timeout=15)
+        assert told["count"] > 0 and "T-DOOR-2" not in told["last"]
+        until(lambda: "T-SITE-6" in cloud.alarms(GATEWAY).get("denied_at_site", {"detail": ""})["detail"])
+        assert not cloud.alarms("T-SITE-6") and seen(cloud, "T-SITE-6")["access"] == "released"
+
+
+def test_nobody_writes_lines_of_his_own_into_the_sites_log(cloud):
+    """We believe that log. A device chooses the names of topics, and they are in it: with a line's end in one, it could say that
+    another device came, or was refused. Mosquitto ends the connection of whoever sends such a name."""
+    def forged(n):
+        return f"d2c/FW-0101/a\n1: New client connected from 10.0.0.1:1 as T-FORGED-{n} (p5, c1, k60, u'T-FORGED-{n}').\n1: b"
+    with one_more_device(cloud, "T-SITE-7", "released"):
+        with AtSite("T-SITE-7") as d:
+            d.mqtt.publish(forged(1), b"", 1)
+            d.comes_again()
+            d.mqtt.subscribe(forged(2), 1)
+            d.comes_again()
+        d = AtSite("T-SITE-7")
+        d.mqtt.will_set(forged(3), b"", 1)
+        d.mqtt.connect(HOST, 8883)
+        d.mqtt.loop_start()
+        assert d.ends.get(timeout=10)
+        d.__exit__()
+        with AtSite("T-DOOR-3"):        # a real one: the log was read at least as far as here
+            door = until(lambda: (x := {r["serial"] for r in the_site(cloud)["refused"]}) >= {"T-DOOR-3"} and x, timeout=20)
+        assert not {x for x in door if x.startswith("T-FORGED")}
 
 
 def test_the_state_is_what_the_site_has(cloud):
@@ -150,5 +209,7 @@ def test_the_state_is_what_the_site_has(cloud):
     with one_more_device(cloud, "T-SITE-4"), AtSite("T-SITE-4"):
         until(lambda: the_site(cloud)["connected"] == 3, timeout=15)
     until(lambda: the_site(cloud)["connected"] == 2, timeout=15)
+    # The two boards sent nothing that they may not.
+    assert not {ONE, TWO} & {*s["denied"]["last"], *(a["serial"] for a in s["away"])}
     kinds = set(cloud.alarms(GATEWAY))
     assert not kinds & {"site_list", "no_site_state"}, kinds

@@ -3,7 +3,7 @@
 import time
 
 import pytest
-from at_site import GATEWAY, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, seen
+from at_site import GATEWAY, LISTED_S, REFUSED, TAKEN, AtSite, gateway_is_released, on_the_list, seen
 from conftest import until
 
 HELD, FREE, NOBODY = "T-ALONE-1", "T-ALONE-2", "T-ALONE-3"
@@ -16,7 +16,7 @@ def test_two_devices_of_the_site(cloud):
     for serial, access in ((HELD, "limited"), (FREE, "released")):
         cloud.db.execute("INSERT INTO platform.device (serial, expected, site, access) VALUES (%s, true, 'site-1', %s)",
                          (serial, access))
-    until(lambda: on_the_list(cloud, HELD) and on_the_list(cloud, FREE), timeout=15)
+    until(lambda: on_the_list(cloud, HELD) and on_the_list(cloud, FREE), timeout=LISTED_S)
 
 
 @pytest.mark.alone
@@ -36,7 +36,7 @@ def test_the_gateway_gets_its_list_again(cloud):
         assert held.says(f"d2c/{HELD}/register") == TAKEN
     for serial in (HELD, FREE):
         cloud.db.execute("UPDATE platform.device SET site = NULL WHERE serial = %s", (serial,))
-    until(lambda: on_the_list(cloud, HELD) is False and on_the_list(cloud, FREE) is False, timeout=15)
+    until(lambda: on_the_list(cloud, HELD) is False and on_the_list(cloud, FREE) is False, timeout=LISTED_S)
     # Its boards came back too, and the one that the releaser has let in since, by the page: tests/browser.py.
     until(lambda: (r := seen(cloud, "FW-0103"))["registration"] and (r["via"], r["access"]) == (GATEWAY, "limited"), timeout=60)
     # One of them is held, as the next test needs it.
@@ -48,7 +48,8 @@ def test_the_gateway_gets_its_list_again(cloud):
 def test_a_release_waits_for_the_sites_program(cloud):
     """It is stopped, so the site's broker doesn't know of the release. The board would lose its first readings."""
     cloud.released(BOARD)
-    until(lambda: (d := cloud.domain(GATEWAY, "site"))["content"]["devices"][BOARD] == {"released": True} and d["status"] == "ok")
+    until(lambda: (d := cloud.domain(GATEWAY, "site"))["content"]["devices"][BOARD] == {"released": True} and d["status"] == "ok",
+          timeout=LISTED_S)
     time.sleep(4)       # the board asks again every 2 to 4 seconds at first
     assert seen(cloud, BOARD)["registration"]["answer"] == "hold"
 

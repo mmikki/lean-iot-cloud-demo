@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import queue
-import re
 import signal
 import sys
 import threading
@@ -26,11 +25,14 @@ from demo.contract import SERIAL, Invalid, check, read_cbor
 
 SOCKET, LIST = "/run/site/mqtt.sock", Path("/site/site.cbor")
 SECRETS, SEEN = Path("/run/secrets"), Path("/state/seen.json")
-CONTROL, LOG = "$CONTROL/dynamic-security/v1", "$SYS/broker/log/#"
+REPORT = Path("/run/site/seen.json")        # what the broker's log says: site_broker.py
+CONTROL = "$CONTROL/dynamic-security/v1"
 STATE = "d2c/site/state"
 EVERY_S = 900               # a state at least this often: the cloud misses it after 40 minutes
 SETTLES_S = 5               # and at most this often for who comes and goes
 DOOR_S, DOOR_MOST = 86400, 1000     # who isn't on the list is remembered for a day
+RULE_S = 1                  # a message that was refused so soon after a new rule for its device is no fault
+AWAY_S = int(os.environ.get("AWAY_S", "300"))       # one on the list that isn't there for as long is named
 MOST_LIST = 16384           # the forwarder's build takes no larger one
 AT_ONCE = 50                # devices in one message to the broker
 # What a device may send before it is released (the client's docs/site-contract.md, section 5).
@@ -88,48 +90,61 @@ def rights(content: bytes) -> dict[str, bool]:
     return {serial: d.get("released", False) for serial, d in body["devices"].items()}
 
 
-# --- Who comes and goes, from the broker's own messages ----------------------------------
-
-CAME = re.compile(r"\d+: New client connected from \S+ as (\S+) \(.*, u'(\S+)'\)\.")
-WENT = re.compile(r"\d+: (?:Client|Bad socket read/write on client) (\S+?):? (?!already connected)\S.*")
-
-
-def came_or_went(line: str) -> tuple[str, bool] | None:
-    """The device, and whether it came. The broker takes both of its names from the certificate. Our own two have names
-    that no device can have."""
-    if m := CAME.fullmatch(line):
-        return (m[2], True) if m[1] == m[2] and SERIAL.fullmatch(m[2]) else None
-    if (m := WENT.fullmatch(line)) and SERIAL.fullmatch(m[1]):
-        return m[1], False
-    return None
-
+# --- Who comes and goes, and what is refused ---------------------------------------------
 
 class Seen:
-    """Who is connected, and who isn't on the list and came all the same. Kept in a file, as the broker tells it only once."""
+    """What the cloud can't see, from the broker's log. Kept in a file, but for what was refused: a broker or a program that
+    starts again must not make a device look new, or gone."""
 
     def __init__(self, file: Path = SEEN, clock=time.time):
         self.file, self.clock = file, clock
-        self.here: set[str] = set()
-        self.door: dict[str, list[float]] = {}      # when it came first, and last
+        self.came: dict[str, list] = {}             # as in site_broker.py's report, the last that we had
+        self.door: dict[str, list[float]] = {}      # not on the list and came all the same: when first, and last
+        self.gone: dict[str, list] = {}             # on the list and not there: when it was last, if ever, and since when
+        self.denied: dict[str, list] | None = None  # as in the report. None: there was none since we started
+        self.given: dict[str, float] = {}           # when the broker last got a rule for each
+        self.count, self.last = 0, []               # of those on the list, and whose they were: the newest first
         try:
             kept = json.loads(file.read_text())
-            self.here, self.door = set(kept["here"]), kept["door"]
+            self.came, self.door, self.gone = kept["came"], kept["door"], kept["gone"]
         except (OSError, ValueError, KeyError):
             pass
 
-    def note(self, serial: str, came: bool, listed: bool) -> None:
-        if came:
-            self.here.add(serial)
-        else:
-            self.here.discard(serial)
-        if came and not listed:
-            now = self.clock()
-            self.door[serial] = [self.door.get(serial, [now])[0], now]
-        self.keep()
+    @property
+    def here(self) -> set[str]:
+        return {s for s, (_, went) in self.came.items() if went is None}
+
+    def hear(self, report: dict, listed) -> bool:
+        """A new report. Whether the cloud should know at once."""
+        now, before, news = self.clock(), self.here, False
+        old, self.came = self.came, {s: t for s, t in report["came"].items() if SERIAL.fullmatch(s)}
+        for serial, (came, _) in self.came.items():
+            if serial not in listed and came != old.get(serial, [None])[0]:
+                self.door[serial] = [self.door.get(serial, [came])[0], came]
+                news = True
+                log.info("%s came, and isn't on the list", serial)
+        for serial in before - self.came.keys():        # a broker that has just started
+            self.gone[serial] = [now, now]
+        here = self.here
+        for serial in sorted(before ^ here):
+            log.info("%s is %s", serial, "here" if serial in here else "gone")
+        for serial, (n, at) in report["denied"].items():    # the newest is last
+            more = n - (self.denied or {}).get(serial, [0])[0]
+            # Not what a healthy device sends before the broker has its rule, as after a power cut, or just as it is held.
+            if self.denied is not None and more > 0 and serial in listed and at > self.given.get(serial, 0) + RULE_S:
+                news |= serial not in self.last
+                self.count += more
+                self.last = [serial, *(s for s in self.last if s != serial)][:8]
+        self.denied = report["denied"]
+        self.listed(listed)
+        return news or before != here
 
     def listed(self, serials) -> None:
-        for serial in self.door.keys() & set(serials):
-            del self.door[serial]
+        """Whoever is on the list isn't at the door, and nobody else is missed."""
+        now, here = self.clock(), self.here
+        self.door = {s: t for s, t in self.door.items() if s not in serials}
+        self.gone = {s: [self.came[s][1]] * 2 if s in self.came else self.gone.get(s, [None, now])
+                     for s in serials if s not in here}
         self.keep()
 
     def keep(self) -> None:
@@ -137,19 +152,32 @@ class Seen:
         newest = sorted(((s, t) for s, t in self.door.items() if now - t[1] < DOOR_S), key=lambda x: -x[1][1])
         self.door = dict(newest[:DOOR_MOST])
         new = self.file.with_suffix(".new")
-        new.write_text(json.dumps({"here": sorted(self.here), "door": self.door}))
+        new.write_text(json.dumps({"came": self.came, "door": self.door, "gone": self.gone}))
         new.replace(self.file)
+
+    def away(self) -> list[tuple[str, float | None]]:
+        """Those that never came first, and then the one that has been away longest."""
+        now = self.clock()
+        return [(s, last) for s, (last, since) in sorted(self.gone.items(), key=lambda x: (x[1][0] is not None, x[1][1]))
+                if now - since >= AWAY_S]
 
     def state(self, uses: bytes | None, listed) -> dict:
         """As the client's schema site/state has it."""
         now = self.clock()
+
+        def ago(t: float) -> int:
+            return max(0, int(now - t))
         devices: dict = {"connected": len(self.here & set(listed))}
-        door = list(self.door.items())
+        door, away = list(self.door.items()), self.away()
         if door:
-            devices["refused"] = [{"serial": s, "since_s": max(0, int(now - first)), "last_s": max(0, int(now - last))}
-                                  for s, (first, last) in door[:32]]
-        if len(door) > 32:
-            devices["refused_more"] = len(door) - 32
+            devices["refused"] = [{"serial": s, "since_s": ago(first), "last_s": ago(last)} for s, (first, last) in door[:32]]
+        if away:
+            devices["away"] = [{"serial": s} | ({} if last is None else {"last_s": ago(last)}) for s, last in away[:32]]
+        for what, those in (("refused_more", door), ("away_more", away)):
+            if len(those) > 32:
+                devices[what] = len(those) - 32
+        if self.denied is not None:         # otherwise we can't tell, which isn't the same as none
+            devices["denied"] = {"count": self.count} | ({"last": self.last} if self.last else {})
         return {"v": 1, "at": int(now * 1000), "list": uses and h(uses), "devices": devices}
 
 
@@ -158,12 +186,11 @@ class Seen:
 class Broker:
     def __init__(self, name: str, password: str):
         self.answers: queue.Queue[dict] = queue.Queue()
-        self.lines: queue.Queue[str] = queue.Queue()
         self.ready, self.lost = threading.Event(), threading.Event()
         c = self.mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, name, protocol=mqtt.MQTTv5, transport="unix")
         c.username_pw_set(name, password)
-        c.on_connect = lambda c, _u, _f, reason, _p: self.lost.set() if reason.is_failure else c.subscribe(
-            [(f"{CONTROL}/response", 1), (LOG, 0)])
+        c.on_connect = lambda c, _u, _f, reason, _p: (
+            self.lost.set() if reason.is_failure else c.subscribe(f"{CONTROL}/response", 1))
         c.on_subscribe = lambda _c, _u, _m, reasons, _p: (self.lost if any(r.is_failure for r in reasons) else self.ready).set()
         c.on_disconnect = lambda *_: self.lost.set()
         c.on_message = self._message
@@ -171,10 +198,7 @@ class Broker:
         self.taken: queue.Queue[tuple[int, int]] = queue.Queue()
 
     def _message(self, _client, _userdata, message) -> None:
-        if message.topic == f"{CONTROL}/response":
-            self.answers.put(json.loads(message.payload))
-        else:
-            self.lines.put(message.payload.decode("utf-8", "replace"))
+        self.answers.put(json.loads(message.payload))
 
     def open(self) -> None:
         self.mqtt.connect(SOCKET, 1)
@@ -218,12 +242,11 @@ class Broker:
 class Site:
     def __init__(self, broker: Broker, seen: Seen, file: Path = LIST):
         self.broker, self.seen, self.file = broker, seen, file
-        self.read = None                    # which file it was, as a new one with the same content counts too
+        self.read = self.heard = None       # which files they were, as a new one with the same content counts too
         self.uses: bytes | None = None
         self.has = broker.rules()
-        if not self.has:                    # a broker that has just started: whoever was connected isn't
-            seen.here.clear()
         self.due = self.sent = 0.0
+        self.away: set[str] = set()         # whom the last state named as away, or would have
 
     def look(self) -> None:
         """A new list, if there is one."""
@@ -239,27 +262,34 @@ class Site:
         except ValueError as e:
             log.error("this list can't be used, and the last one goes on: %s", e)
             return
-        todo = changes(self.has, new)
+        todo, differ = changes(self.has, new), {s for s in new if self.has.get(s) != new[s]}
         for i in range(0, len(todo), AT_ONCE):
             self.broker.do([c for commands in todo[i:i + AT_ONCE] for c in commands])
         self.has, self.uses = new, content
+        self.seen.given |= dict.fromkeys(differ, self.seen.clock())
         self.seen.listed(new)
         self.due = 0
         log.info("the list %s: %d devices, %d of them released. Changed: %d", h(content).hex(), len(new), sum(new.values()),
                  len(todo))
 
-    def hear(self, wait_s: float) -> None:
-        end = time.monotonic() + wait_s
-        while (left := end - time.monotonic()) > 0:
-            try:
-                got = came_or_went(self.broker.lines.get(timeout=left))
-            except queue.Empty:
-                return
-            if got:
-                serial, came = got
-                self.seen.note(serial, came, serial in self.has)
-                self.due = min(self.due, self.sent + SETTLES_S)
-                log.info("%s %s%s", serial, "came" if came else "went", "" if serial in self.has else ", and isn't on the list")
+    def hear(self) -> None:
+        """What the broker's log says now."""
+        try:
+            with open(REPORT) as f:
+                s = os.fstat(f.fileno())
+                if (s.st_ino, s.st_mtime_ns) != self.heard:
+                    self.heard = (s.st_ino, s.st_mtime_ns)
+                    if self.seen.hear(json.load(f), self.has):
+                        self.soon()
+        except FileNotFoundError:
+            pass
+        away = {s for s, _ in self.seen.away()}
+        if away != self.away:
+            self.away = away
+            self.soon()
+
+    def soon(self) -> None:
+        self.due = min(self.due, self.sent + SETTLES_S)
 
     def tell(self) -> None:
         now = time.monotonic()
@@ -289,8 +319,9 @@ def main() -> None:
     site = Site(broker, Seen())
     while not stopping.is_set():
         site.look()
+        site.hear()
         site.tell()
-        site.hear(0.5)
+        broker.lost.wait(0.5)
         if broker.lost.is_set():
             raise SystemExit("the broker is gone: starting anew")
     broker.close()

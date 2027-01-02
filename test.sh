@@ -4,7 +4,7 @@
 #   KEEP=1 ./test.sh leaves the installation running, to look into
 set -eu
 cd "$(dirname "$0")"
-export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 TRAFFIC_MINUTE_S=1 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 ACT_MOST=100 CHANGE_EVERY_MS=60000 DEMO_NET=10.213.78
+export DEMO_PROJECT=lean-iot-cloud-test DEMO_PORT=18080 COMMAND_RETRY_S=1 NO_REPORT_S=5 TRAFFIC_MINUTE_S=1 BAN_SYNC_S=5 ORDER_RETRY_S=1 LOOK_S=2 CHECK_S=60 CERT_LOOK_S=2 ACT_MOST=100 CHANGE_EVERY_MS=60000 AWAY_S=10 DEMO_NET=10.213.78
 out=build/test; rm -rf $out; mkdir -p $out/shots $out/pinned $out/state; chmod 777 $out/state $out/shots
 p=$DEMO_PROJECT
 # What the tests' container made by being first, demo.sh doesn't see as its own.

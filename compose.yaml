@@ -229,6 +229,7 @@ services:
     image: localhost/lean-iot-cloud-demo:dev
     user: "10012"
     command: [python, device/site_program.py]
+    environment: { AWAY_S: "${AWAY_S:-300}" }
     network_mode: none
     read_only: true
     cap_drop: [ALL]

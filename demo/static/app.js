@@ -70,7 +70,7 @@ const state = (kind, text) => el("span", { class: `state ${kind}` }, text);
 // While the whole fleet is held, `access` is what each device has again afterwards.
 const access = (d) => (fleet.held && d.access === "released" ? state("warn", "Held with the fleet")
   : state({ released: "good", limited: "warn", blocked: "bad" }[d.access], { released: "Released", limited: "Held", blocked: "Shut out" }[d.access]));
-// Of a site's device only its gateway's connection is known: nobody tells the cloud about the device's own.
+// Of a site's device, its gateway's connection. Which devices aren't there themselves, the site says after five minutes: sitesPage().
 const connection = (d) => (d.via === null ? state(d.online ? "good" : "", d.online ? "Connected" : "Not connected")
   : el("span", {}, state(d.online ? "good" : "", d.online ? "By " : "Not connected. It came by "), link(d.via)));
 const link = (serial) => el("a", { href: `#/device/${encodeURIComponent(serial)}` }, serial);
@@ -247,15 +247,19 @@ function sitesPage() {
   about.show(null);
   const list = part("Sites", (sites) => (sites.length ? sites.map((s) => {
     const gateway = s.devices.find((d) => d.gateway), others = s.devices.filter((d) => !d.gateway);
+    const away = new Map(s.away.map((a) => [a.serial, state("warn", a.last_at ? `Not at the site since ${time(a.last_at)}` : "Never came to the site")]));
     return el("div", { class: "domain", "data-site": s.name },
       el("h3", {}, s.name),
       gateway ? el("p", {}, "Gateway ", link(gateway.serial), " ", access(gateway), " · ", connection(gateway), " · ",
         s.heard_at ? `the site last said how it is at ${time(s.heard_at)}` : "the site hasn't said how it is") : el("p", {}, state("bad", "It has no gateway")),
       s.heard_at ? el("p", {}, s.uses_our_list ? state("good", "It lets in whom we want") : state("warn", "It uses another list than ours"),
         ` · ${s.connected} of its devices connected there`) : null,
+      s.denied && s.denied.count ? el("p", {}, state("warn", `Its broker refused ${s.denied.count} messages of its devices`),
+        ` since its program started. The latest: ${s.denied.last.join(", ")}`) : null,
       table(["Device", "Access", "Way to the cloud", "Health", "Software", "Last heard", ""], others.map((d) => [
-        link(d.serial), access(d), d.via ? connection(d) : el("span", { class: "quiet" }, "Hasn't registered yet. It asks again at least every 5 minutes, if it is there"), healthState(d), d.version || "", when(d.seen_at),
+        link(d.serial), access(d), away.get(d.serial) || (d.via ? connection(d) : el("span", { class: "quiet" }, "Hasn't registered yet. It asks again at least every 5 minutes, if it is there")), healthState(d), d.version || "", when(d.seen_at),
         move(d.serial, null, "Take away", `${d.serial} is no device of ${s.name} any more`)]), "No devices"),
+      s.away_more ? el("p", { class: "quiet" }, `And ${s.away_more} more aren't at the site`) : null,
       s.refused.length ? el("h4", {}, "At its door ", el("span", { class: "quiet" }, "genuine devices that aren't of the site, and can't say anything there")) : null,
       s.refused.length ? table(["Device", "Came first", "Came last", ""], s.refused.map((r) => [
         r.known ? link(r.serial) : r.serial, when(r.first_at), when(r.last_at),
@@ -422,7 +426,7 @@ function devicePage(serial) {
   const place = part("Site", (d) => (d.gateway
     ? el("p", {}, "It is the gateway of ", el("a", { href: "#/sites" }, d.site), ". ", state("warn", "To hold it, or to shut it out, cuts off every device of its site."))
     : el("p", {}, d.site ? "It belongs to " : "It belongs to no site, and comes to the cloud directly.", d.site && el("a", { href: "#/sites" }, d.site),
-      d.site && ". Whether it is connected there, nobody tells the cloud: only its gateway's connection is known.")));
+      d.site && ". Its connection here is its gateway's. If it isn't at the site itself, the page Sites says so after five minutes.")));
 
   const reg = part("Registration", (r) => (r ? [
     el("p", {}, `Answered ${r.answer} at ${time(r.answered_at)}`),

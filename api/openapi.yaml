@@ -760,13 +760,13 @@ components:
         alarms: { type: integer, description: How many are open }
     Site:
       type: object
-      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more]
+      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied]
       properties:
         name: { $ref: '#/components/schemas/Serial' }
         gateway: { type: [string, 'null'], description: Its serial number }
         heard_at: { description: 'When the site last said how it is. null: never', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
         uses_our_list: { type: [boolean, 'null'], description: 'Whether its broker lets in the devices that we want. null: it never said, or we never sent a list' }
-        connected: { type: [integer, 'null'], description: 'How many of its devices are connected to its broker. Which ones, it does not say' }
+        connected: { type: [integer, 'null'], description: 'How many of its devices are connected to its broker. Which ones are not is in `away`' }
         refused:
           type: array
           description: Genuine devices that tried in the last day, and aren't on the list. The newest first
@@ -780,6 +780,25 @@ components:
               first_at: { $ref: '#/components/schemas/Time' }
               last_at: { $ref: '#/components/schemas/Time' }
         refused_more: { type: integer, description: How many more tried than these }
+        away:
+          type: array
+          description: Its devices that have not been connected to its broker for 5 minutes. Those that never were first, then the longest away
+          items:
+            type: object
+            required: [serial, last_at]
+            properties:
+              serial: { $ref: '#/components/schemas/Serial' }
+              last_at: { description: 'When it was last connected there. null: never, as far as the site knows', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        away_more: { type: integer, description: How many more are away than these }
+        denied:
+          description: 'The messages of its devices that its broker refused, by a topic that they may not use. null: it cannot tell'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [count, last]
+              properties:
+                count: { type: integer, description: Since the program at the site started }
+                last: { type: array, description: Whose they were. The newest first, items: { $ref: '#/components/schemas/Serial' } }
     DeviceDetail:
       allOf:
         - $ref: '#/components/schemas/Device'
@@ -1019,7 +1038,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself. For `operator_limit`: `*` and the operator''s name' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state, denied_at_site] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

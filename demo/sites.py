@@ -161,6 +161,8 @@ class Sites:
             raise Invalid("a site's state, from no gateway of one")
         body = cbor_as_json(read_cbor(payload, MOST_STATE))
         check("site/state", body)
+        if denied := body["devices"].get("denied"):
+            self.denied(gateway, denied["count"], denied.get("last", []))
         self.db.execute("INSERT INTO platform.site_state (gateway, received_at, body) VALUES (%s, clock_timestamp(), %s) "
                         "ON CONFLICT (gateway) DO UPDATE SET received_at = excluded.received_at, body = excluded.body",
                         (gateway, Jsonb(body)))
@@ -171,6 +173,17 @@ class Sites:
         return [s for s, in self.db.execute(
             "SELECT d.serial::text FROM platform.device d JOIN platform.registration r ON r.id = d.registration "
             "WHERE r.via = %s AND r.answer = 'hold' AND d.access = 'released' ORDER BY d.serial", (gateway,))]
+
+    def denied(self, gateway: str, count: int, last: list[str]) -> None:
+        """The site's broker refused messages of the site's own devices. The count begins again with the site's program. As the
+        alarm is the gateway's word, it holds nobody."""
+        row = self.db.execute("SELECT (body->'devices'->'denied'->>'count')::bigint FROM platform.site_state WHERE gateway = %s",
+                              (gateway,)).fetchone()
+        before = row and row[0] or 0
+        if more := count - before if count >= before else count:
+            self.alarm(self.db, gateway, "denied_at_site", f"its site's broker refused {more} messages of the site's devices, "
+                       f"by a topic that they may not use. The latest: {', '.join(last) or 'not said'}. Such a device is "
+                       "faulty, or somebody else's now")
 
     def look(self) -> None:
         """The gateway is connected, but the site doesn't do what we want, or its program stands still. While the fleet is held it

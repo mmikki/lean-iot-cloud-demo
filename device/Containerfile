@@ -51,12 +51,13 @@ CMD ["python3", "/usr/local/lib/demo/run_boards.py"]
 FROM docker.io/library/debian:trixie-slim AS site-broker
 # Under another name: on Ubuntu, the computer's own AppArmor rules for /usr/sbin/mosquitto hold in a container too, and it can't
 # read its settings then.
-RUN apt-get update && apt-get install -y --no-install-recommends mosquitto && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends mosquitto python3 && rm -rf /var/lib/apt/lists/* \
     && cp /usr/sbin/mosquitto /usr/local/bin/site-broker \
     && ln -s "$(find /usr/lib -name mosquitto_dynamic_security.so)" /usr/local/lib/mosquitto_dynamic_security.so
-# The socket is for programs of other users, and the password decides. The rules begin as the factory made them each time.
-# Both files must be the broker's own, and nobody else's to read.
-CMD ["sh", "-c", "install -m 600 /run/secrets/rules.json /etc/site.acl /tmp/ && umask 0 && exec site-broker -c /etc/site.conf"]
+COPY site_broker.py /usr/local/lib/demo/
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The rules begin as the factory made them each time. Both files must be the broker's own, and nobody else's to read.
+CMD ["sh", "-c", "install -m 600 /run/secrets/rules.json /etc/site.acl /tmp/ && exec python3 /usr/local/lib/demo/site_broker.py"]
 
 FROM docker.io/library/debian:trixie-slim AS linux
 RUN apt-get update && apt-get install -y --no-install-recommends \

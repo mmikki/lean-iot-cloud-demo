@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
 
 import dcbor
 from cloud import Cloud
@@ -40,8 +41,9 @@ ONE_BY_ONE = {"rules": [
     {"name": "batch", "dir": "up", "from": "site/batch", "to": "site/batch"},
     {"name": "down", "dir": "down", "from": "#", "to": "{#}"}]}
 BY_STORE = {"rules": [r for r in ONE_BY_ONE["rules"] if r["name"] not in ("telemetry", "event")]}
-# What the store takes, and how long each may wait for others: short, as somebody may be looking (docs/site.md, section 11).
-STORED = {"topics": {"+/telemetry": {"wait_ms": 5000}, "+/event": {"wait_ms": 250}}}
+# What the store takes, and how long each may wait for others: normally, and while the site is live, as somebody is looking.
+WAIT_S = int(os.environ.get("SITE_WAIT_S", "60"))
+STORED = {"topics": {"+/telemetry": {"wait_ms": WAIT_S * 1000, "live_ms": 250}, "+/event": {"wait_ms": 250}}}
 
 # A device that came by a gateway is as near as that is: nobody tells us whether it is connected at the site.
 HERE = """
@@ -123,36 +125,59 @@ class Sites:
 
     def ways(self) -> list:
         """How each site's readings come. From one by one to a store: first the store takes them, and only when it says so does
-        the forwarder leave them. The other way round to go back. So a few may come twice, and none is lost."""
+        the forwarder leave them. The other way round to go back. So a few may come twice, and none is lost. And until when the
+        site is live: that ends at the site by itself, so nothing is sent for it."""
         sends = []
-        for gateway, wants, has_store, uses, fwd, fwd_has, stored in self.db.execute(
-                "SELECT d.serial::text, s.by_store, coalesce(t.body ? 'store', false), t.body->>'readings', f.desired_hash, "
-                "f.status = 'ok', r.desired_hash "
+        for gateway, wants, live, has_store, uses, fwd, fwd_has, stored, content in self.db.execute(
+                "SELECT d.serial::text, s.by_store, extract(epoch FROM s.live_until)::bigint, "
+                "coalesce(t.body ? 'store', false), t.body->>'readings', f.desired_hash, "
+                "f.status = 'ok', r.desired_hash, c.bytes "
                 "FROM platform.device d JOIN platform.site s ON s.name = d.site "
                 "JOIN platform.site_state t ON t.gateway = d.serial "
                 "JOIN platform.config_domain f ON f.serial = d.serial AND f.domain = 'fwd' "
                 "LEFT JOIN platform.config_domain r ON r.serial = d.serial AND r.domain = 'readings' "
+                "LEFT JOIN platform.config_content c "
+                "ON (c.domain, c.schema, c.hash) = (r.domain, r.desired_schema, r.desired_hash) "
                 "WHERE d.gateway AND d.access = 'released' ORDER BY d.serial").fetchall():
             left = {"topics": {f"{gateway}/telemetry": {"wait_ms": 5000}}}  # no device's: an empty one changes nothing
-            want = {}
+            takes = _ours(content)                                          # not a person's
+            wanted, want = STORED | ({"live_until": live} if live else {}), {}
+            begins = has_store and stored in (None, _hash(left)) and fwd == _hash(ONE_BY_ONE)
             if wants:
-                if has_store and stored in (None, _hash(left)) and fwd == _hash(ONE_BY_ONE):
-                    want["readings"] = STORED
-                elif stored == _hash(STORED) and uses == stored.hex() and fwd == _hash(ONE_BY_ONE):  # not a person's
+                if begins or (takes and stored != _hash(wanted)):
+                    want["readings"] = wanted
+                elif takes and uses == stored.hex() and fwd == _hash(ONE_BY_ONE):
                     want["fwd"] = BY_STORE
             elif fwd == _hash(BY_STORE):
                 want["fwd"] = ONE_BY_ONE
-            elif fwd_has and stored == _hash(STORED):
+            elif fwd_has and takes:
                 want["readings"] = left
             for domain, content in want.items():
                 with self.db.transaction():
                     self.db.execute("SELECT 1 FROM platform.device WHERE serial = %s FOR UPDATE", (gateway,))
                     with self.one_device(gateway) as cloud:
                         cloud.desire(gateway, domain, 1, content)
-                    if domain == "readings":    # what the store said before this doesn't count: it may not be taking them now
+                    if domain == "readings" and not takes:      # what the store said before doesn't count: it took none until now
                         self.db.execute("UPDATE platform.site_state SET body = body - 'readings' WHERE gateway = %s", (gateway,))
                 sends += cloud.sends(gateway)
         return sends
+
+    def live(self, gateway: str, minutes: int) -> str | None:
+        """Its site's readings within a second, for so long. 0: no more. Otherwise why it can't be."""
+        site, by_store, content = self.db.execute(
+            "SELECT s.name::text, s.by_store, c.bytes FROM platform.device d JOIN platform.site s ON s.name = d.site "
+            "LEFT JOIN platform.config_domain r ON r.serial = d.serial AND r.domain = 'readings' "
+            "LEFT JOIN platform.config_content c ON (c.domain, c.schema, c.hash) = (r.domain, r.desired_schema, r.desired_hash) "
+            "WHERE d.serial = %s", (gateway,)).fetchone()
+        if minutes == 0:            # one that has passed stays: the gateway needs no change for it
+            self.db.execute("UPDATE platform.site SET live_until = NULL WHERE name = %s AND live_until > now()", (site,))
+            return None
+        if not _ours(content):
+            one_by_one = not by_store or content is None
+            return "Its readings come one by one, each at once" if one_by_one else "Its readings have settings made by hand"
+        self.db.execute("UPDATE platform.site SET live_until = date_trunc('second', now()) + make_interval(mins => %s) "
+                        "WHERE name = %s", (minutes, site))
+        return None
 
     def list_of(self, site: str) -> dict:
         """A device that is shut out isn't in it. A new or a held one is, without a release, and each while the fleet is held."""
@@ -269,6 +294,12 @@ class Sites:
 def _hash(content: dict) -> bytes:
     from recon import h
     return h(dcbor.encode(content))
+
+
+def _ours(content: bytes | None) -> bool:
+    """Whether these are the settings by which a store takes the readings, live or not, and nobody else's."""
+    body = dcbor.decode(content) if content else {}
+    return body.get("topics") == STORED["topics"]
 
 
 def _released(content: bytes) -> set[str]:

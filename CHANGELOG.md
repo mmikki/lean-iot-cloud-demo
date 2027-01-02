@@ -11,10 +11,15 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **Live: a site's readings within a second while somebody is looking** ([docs/site.md](docs/site.md#57-live-within-a-second-while-somebody-is-looking)).
+  A button on the page **Sites** and beside the chart, or `PUT /sites/{name}/live`. It ends by itself. While nobody is looking, a site's
+  reading now waits up to a minute for others, and not 5 seconds: `SITE_WAIT_S`. New readings and events pass those that waited out an
+  outage. **An existing installation must be made anew,** as the database has a new column: `./demo.sh reset`, which deletes its keys and
+  its data, `./demo.sh images` and `./demo.sh up`.
 - **A site keeps its readings on a disk while its link to the cloud is cut** ([docs/site.md](docs/site.md#41-the-store)). The new part
   `site-store` takes them from the site's broker and sends them many at a time. They come with the time that they had at the site, each
   counted once. The cloud lets it take over by itself, and an operator can go back to one by one on the page **Sites** or with
-  `PUT /sites/{name}/readings`. New alarm: `no_store`. Readings of a site now come up to 5 seconds later than before. **An existing
+  `PUT /sites/{name}/readings`. New alarm: `no_store`. **An existing
   installation must be made anew,** as there are new secrets, and the database has a new column: `./demo.sh reset`, which deletes
   its keys and its data, `./demo.sh images` and `./demo.sh up`.
 - **The cloud takes a site's readings in batches** ([docs/site.md](docs/site.md#55-readings-in-batches)): each counts once, with the time that

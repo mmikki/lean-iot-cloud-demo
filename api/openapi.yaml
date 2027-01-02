@@ -316,6 +316,38 @@ paths:
                 reason: { type: string, minLength: 1, maxLength: 200 }
       responses: *asked
 
+  /sites/{name}/live:
+    parameters: [{ name: name, in: path, required: true, schema: { $ref: '#/components/schemas/Serial' } }]
+    put:
+      tags: [configuration]
+      operationId: lookLive
+      summary: Have a site's readings within a second for a while
+      description: |
+        Needs `operate`. For somebody who is looking: normally a reading waits
+        up to a minute for others, to save messages. It ends by itself. It
+        makes the way fast and not the devices: each measures as often as it
+        is configured to. It is a change of the gateway's configuration, and
+        counts as one. It fails while the site has no store, as its readings
+        then come one by one, each at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 0, maximum: 60, description: 'From now on. 0: no more' }
+      responses: &changed
+        '202': { description: Asked for, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/TooMany' }
+
   /requests/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }]
     get:
@@ -454,14 +486,7 @@ paths:
               properties:
                 schema: { type: integer, minimum: 1 }
                 content: { type: object }
-      responses: &changed
-        '202': { description: Asked for, content: { application/json: { schema: { $ref: '#/components/schemas/Request' } } } }
-        '401': { $ref: '#/components/responses/Error' }
-        '503': { $ref: '#/components/responses/Unavailable' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '422': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/TooMany' }
+      responses: *changed
 
   /devices/{serial}/config/{domain}/resolve:
     parameters:
@@ -785,10 +810,12 @@ components:
         alarms: { type: integer, description: How many are open }
     Site:
       type: object
-      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied, store, apart, wants_store, by_store]
+      required: [name, gateway, heard_at, uses_our_list, connected, refused, refused_more, away, away_more, denied, store, apart, wants_store, by_store, live_until, live]
       properties:
         wants_store: { type: boolean, description: 'true: its readings shall come from its store, as soon as it has one. false: one by one' }
         by_store: { type: boolean, description: 'Whether they do now' }
+        live_until: { description: 'Until when its readings shall come within a second. null: they needn''t', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+        live: { type: boolean, description: 'Whether they do now: its store has said that it knows of it' }
         name: { $ref: '#/components/schemas/Serial' }
         gateway: { type: [string, 'null'], description: Its serial number }
         heard_at: { description: 'When the site last said how it is. null: never', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
@@ -848,8 +875,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/Device'
         - type: object
-          required: [registration]
+          required: [registration, live_until, live]
           properties:
+            live_until: { description: 'Until when its site is live. null: it isn''t, or the device has no site', oneOf: [{ $ref: '#/components/schemas/Time' }, { type: 'null' }] }
+            live: { type: boolean, description: 'As of its site, in `/sites`' }
             registration:
               oneOf:
                 - type: 'null'
@@ -917,7 +946,7 @@ components:
       required: [id, kind, serial, requested_by, requested_at, state, result]
       properties:
         id: { type: integer }
-        kind: { enum: [release, hold, block, unblock, configure, resolve, move, readings] }
+        kind: { enum: [release, hold, block, unblock, configure, resolve, move, readings, live] }
         serial: { $ref: '#/components/schemas/Serial' }
         requested_by: { type: string }
         requested_at: { $ref: '#/components/schemas/Time' }

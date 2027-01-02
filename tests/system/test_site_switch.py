@@ -134,3 +134,82 @@ def test_an_old_word_of_the_store_doesnt_count(cloud, site):
     assert "telemetry" in rules(g)
     says(g, name)
     until(lambda: "telemetry" not in rules(g))
+
+
+# --- The view within a second: live ------------------------------------------------------------
+
+def live(cloud, s, minutes, who=None):
+    return (who or cloud.operator).ask("PUT", f"/sites/{s.name}/live", {"minutes": minutes})
+
+
+def taken_over(cloud, site):
+    s, g, name = with_a_store(cloud, site)
+    says(g, name)
+    until(lambda: "telemetry" not in rules(g))
+    return s, g, name
+
+
+def test_a_site_is_live_for_a_while_and_then_no_more(cloud, site):
+    s, g, name = taken_over(cloud, site)
+    normal = g.content("readings")
+    assert "live_until" not in normal and the_site(cloud, g)["live_until"] is None
+    assert normal["topics"]["+/telemetry"]["live_ms"] < 1000 < normal["topics"]["+/telemetry"]["wait_ms"]
+    assert live(cloud, s, 15) == ("done", None)
+    content = until(lambda: "live_until" in (c := g.content("readings")) and c)
+    assert content["topics"] == normal["topics"] and abs(content["live_until"] - time.time() - 900) < 5
+    seen = the_site(cloud, g)
+    assert seen["live_until"] and seen["live"] is False         # the store hasn't said that it knows
+    says(g, name)
+    until(lambda: the_site(cloud, g)["live"] is True)
+    assert the_site(cloud, g)["by_store"] is True and not {"telemetry", "event"} & rules(g)
+    b = cloud.operator("GET", f"/devices/{s.boards[0].serial}")[1]
+    assert b["live_until"] == seen["live_until"] and b["live"] is True
+    # Again is longer, and 0 is the end.
+    assert live(cloud, s, 60) == ("done", None)
+    until(lambda: g.content("readings")["live_until"] > time.time() + 3500)
+    assert live(cloud, s, 0) == ("done", None)
+    until(lambda: g.content("readings") == normal)
+    until(lambda: the_site(cloud, g)["live_until"] is None)
+    assert [a["detail"]["minutes"] for a in cloud.operator("GET", f"/audit?serial={g.serial}&limit=200")[1]
+            if a["action"] == "live_done"] == [0, 60, 15]
+
+
+def test_live_ends_by_itself_and_the_gateway_neednt_be_told(cloud, site):
+    s, g, name = taken_over(cloud, site)
+    assert live(cloud, s, 1) == ("done", None)
+    content = until(lambda: "live_until" in (c := g.content("readings")) and c)
+    cloud.db.execute("UPDATE platform.site SET live_until = live_until - interval '2 minutes' WHERE name = %s", (s.name,))
+    until(lambda: g.content("readings")["live_until"] == content["live_until"] - 120)
+    assert (x := the_site(cloud, g))["live_until"] is None and x["live"] is False
+    changes = cloud.one("SELECT last_n FROM platform.config_domain WHERE serial = %s AND domain = 'readings'", g.serial)
+    assert live(cloud, s, 0) == ("done", None)          # it is over already: nothing to send
+    time.sleep(2)
+    assert changes == cloud.one("SELECT last_n FROM platform.config_domain WHERE serial = %s AND domain = 'readings'", g.serial)
+
+
+def test_who_may_ask_for_live_and_for_what(cloud, site):
+    s = site(more=("readings",))
+    assert cloud.releaser("PUT", f"/sites/{s.name}/live", {"minutes": 15})[0] == 403
+    assert cloud.operator("PUT", "/sites/no-such/live", {"minutes": 15})[0] == 404
+    for wrong in (-1, 61, "x", None):
+        assert cloud.operator("PUT", f"/sites/{s.name}/live", {"minutes": wrong})[0] == 422
+    state, why = live(cloud, s, 15)                     # one by one: each comes at once
+    assert state == "failed" and "one by one" in why
+
+
+def test_live_counts_as_a_change_of_the_gateway(cloud, site):
+    """Each wears its flash, and it drops those that are too many."""
+    s, g, name = taken_over(cloud, site)
+    got = [cloud.operator("PUT", f"/sites/{s.name}/live", {"minutes": 1 + n})[0] for n in range(17)]
+    assert got[:15] == [202] * 15 and got[15:] == [429, 429]
+
+
+def test_settings_that_an_operator_wrote_stay(cloud, site):
+    s, g, name = taken_over(cloud, site)
+    mine = {"topics": {"+/telemetry": {"wait_ms": 1234}, "+/event": {"wait_ms": 250}}}
+    assert cloud.configure(g.serial, mine, "readings") == ("done", None)
+    until(lambda: g.content("readings") == mine)
+    state, why = live(cloud, s, 15)
+    assert state == "failed" and "by hand" in why
+    time.sleep(2)
+    assert g.content("readings") == mine

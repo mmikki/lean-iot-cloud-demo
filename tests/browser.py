@@ -171,6 +171,8 @@ def main() -> None:
         expect(site.locator("tr", has_text="FW-0101")).to_contain_text("By GW-0001")
         expect(site).to_contain_text("Its readings come from its store", timeout=20000)
         expect(site).to_contain_text("% full")
+        live = site.get_by_role("button", name="Live for 15 minutes")
+        expect(live).to_be_disabled()           # it takes the right to operate
         # Nothing waits there for long, so the page is given what it would say after a cut.
         kept = {"waiting": 1200, "oldest_s": 5400, "delay_ms": None, "used_pct": 7, "set_aside": 0,
                 "dropped": {"full": 0, "expired": 0, "too_large": 0}}
@@ -200,6 +202,15 @@ def main() -> None:
         expect(operator.locator("main")).to_contain_text("cuts off every device of its site")
         operator.goto(f"{URL}/#/device/FW-0101")
         expect(operator.locator("main")).to_contain_text("It belongs to site-1")
+        # Somebody looks at its readings, once the site knows of it, and then not any more.
+        operator.get_by_role("button", name="Live for 15 minutes").click()
+        expect(operator.locator("main")).to_contain_text("Live: readings come within a second until", timeout=75000)
+        operator.screenshot(path=SHOTS / "live.png")
+        operator.goto(f"{URL}/#/sites")
+        here = operator.locator("[data-site=site-1]")
+        expect(here).to_contain_text("Live: readings come within a second until", timeout=10000)
+        here.get_by_role("button", name="End live").click()
+        expect(here).to_contain_text("A reading can take a minute to come", timeout=10000)
         releaser.goto(URL + "/#/")
         # Several at once: the operator holds one of the model's kind, and the releaser lets it go again.
         operator.get_by_role("link", name="Batches").click()

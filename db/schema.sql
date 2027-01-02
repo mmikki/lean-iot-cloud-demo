@@ -36,7 +36,8 @@ CREATE TABLE platform.session (
 -- A site whose devices reach the cloud through a gateway of its own (docs/site.md).
 CREATE TABLE platform.site (
     name     platform.serial PRIMARY KEY,       -- the client's schema has the same letters for both
-    by_store boolean NOT NULL DEFAULT true      -- its readings come from a store there, as soon as it has one. false: one by one
+    by_store boolean NOT NULL DEFAULT true,     -- its readings come from a store there, as soon as it has one. false: one by one
+    live_until timestamptz                      -- until then within a second, as somebody is looking. Passed, or NULL: not
 );
 
 CREATE TYPE platform.access AS ENUM ('limited', 'released', 'blocked');
@@ -131,7 +132,7 @@ CREATE TRIGGER away BEFORE UPDATE OF online ON platform.device
 -- --- What operators ask for ------------------------------------------------------
 -- The web part only writes rows here; the worker does the work.
 
-CREATE TYPE platform.request_kind AS ENUM ('release', 'hold', 'block', 'unblock', 'configure', 'resolve', 'move', 'readings');
+CREATE TYPE platform.request_kind AS ENUM ('release', 'hold', 'block', 'unblock', 'configure', 'resolve', 'move', 'readings', 'live');
 
 CREATE TABLE platform.request (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -684,7 +685,7 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER sending BEFORE INSERT ON platform.request
-    FOR EACH ROW WHEN (NEW.kind IN ('configure', 'resolve')) EXECUTE FUNCTION platform.check_changes();
+    FOR EACH ROW WHEN (NEW.kind IN ('configure', 'resolve', 'live')) EXECUTE FUNCTION platform.check_changes();
 
 -- --- What people must see -----------------------------------------------------------
 
@@ -875,7 +876,7 @@ GRANT INSERT (kind, serial, version, no_way_back, rollout, created_by, expires_a
     UPDATE (state, attempts, next_try_at, sent_at, runs_from, finished_at) ON platform.maintenance_order TO demo_worker;
 GRANT INSERT, DELETE ON telemetry.reading, telemetry.health_report TO demo_worker;
 GRANT INSERT, UPDATE (payload), DELETE ON telemetry.site_reading TO demo_worker;
-GRANT UPDATE (by_store) ON platform.site TO demo_worker;
+GRANT UPDATE (by_store, live_until) ON platform.site TO demo_worker;
 GRANT INSERT (serial, site, released), UPDATE (until) ON platform.device_time TO demo_worker;
 
 GRANT INSERT (kind, serial, args, requested_by) ON platform.request TO demo_web;

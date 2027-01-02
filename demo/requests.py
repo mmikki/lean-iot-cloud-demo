@@ -162,6 +162,14 @@ class Requests:
         self.db.execute("UPDATE platform.site SET by_store = %s WHERE name = %s", (args["by_store"], site))
         return [], ()
 
+    def _live(self, serial, access, args, who):
+        """Somebody looks at its site's readings, and wants them within a second."""
+        if self.handlers.sites.site_of(serial) is None:
+            raise Refused("It is no gateway of a site")
+        if why := self.handlers.sites.live(serial, args["minutes"]):
+            raise Refused(why)
+        return [], ()
+
     def _configure(self, serial, access, args, who):
         domain, schema, content = args["domain"], args["schema"], args["content"]
         self._domain(serial, domain)

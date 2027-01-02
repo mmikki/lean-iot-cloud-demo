@@ -31,10 +31,21 @@ def sends(seconds, a_second=20):
     return kept
 
 
+def delays(cloud, kept, since):
+    """How long each of those from `since` on took from the device to the cloud's database, the shortest first."""
+    return sorted(float(at) - kept[int(n)] for n, at in cloud.db.execute(
+        "SELECT value, extract(epoch FROM min(received_at)) FROM telemetry.reading WHERE serial = %s AND name = 'n' "
+        "AND value >= %s GROUP BY value", (SENDER, since)))
+
+
 def has(cloud, serial=SENDER):
     return {int(n): (count, at) for n, count, at in cloud.db.execute(
         "SELECT value, count(*), min(extract(epoch FROM at)) FROM telemetry.reading WHERE serial = %s AND name = 'n' "
         "GROUP BY value", (serial,))}
+
+
+def event_loads(cloud):
+    return cloud.one("SELECT count(DISTINCT value) FROM telemetry.reading WHERE serial = %s AND name = 'event_load'", SENDER)
 
 
 @pytest.mark.before
@@ -46,8 +57,13 @@ def test_the_site_has_a_store(cloud):
         cloud.db.execute("INSERT INTO platform.device (serial, expected, site, access) VALUES (%s, true, 'site-1', %s)",
                          (serial, access))
     until(lambda: on_the_list(cloud, SENDER) and on_the_list(cloud, NEW) is not None, timeout=LISTED_S)
+    assert cloud.operator.ask("PUT", "/sites/site-1/live", {"minutes": 60}) == ("done", None)
+    until(lambda: the_site(cloud)["live"], timeout=LISTED_S)        # somebody looks at it, before the cut and after
     kept = sends(5)
     until(lambda: len(has(cloud)) == len(kept), timeout=30)
+    took = delays(cloud, kept, 0)
+    print(f"live: from the device to the database in {took[len(took) // 2]:.2f} s, and {took[-1]:.2f} s at most")
+    assert took[-1] < 1.5
     # The tests before may have held the whole fleet.
     until(lambda: cloud.one("SELECT max(at) > now() - interval '7 seconds' FROM telemetry.reading WHERE serial = %s", BOARD),
           timeout=60)
@@ -87,8 +103,14 @@ def test_no_reading_is_missing_or_twice_and_a_new_device_neednt_wait(cloud):
         d.listens(f"c2d/{NEW}/#")
         d.says(f"d2c/{NEW}/register", body)
         assert d.heard.get(timeout=120)[0] == f"c2d/{NEW}/register/ack"
-    until(lambda: cloud.one("SELECT count(DISTINCT value) FROM telemetry.reading WHERE serial = %s AND name = 'event_load'",
-                            SENDER) == MANY, timeout=60)
+    waits = MANY - event_loads(cloud)
+    now = sends(10)                 # new ones pass those that still wait
+    until(lambda: max(has(cloud)) == len(now) - 1, timeout=10)
+    took = delays(cloud, now, len(kept))
+    print(f"new ones beside a backlog of {waits}: {took[len(took) // 2]:.2f} s, and {took[-1]:.2f} s at most")
+    assert len(took) == len(now) - len(kept) and took[-1] < 2
+    kept = json.loads(KEPT.read_text())
+    until(lambda: event_loads(cloud) == MANY, timeout=60)
     assert cloud.one("SELECT count(*) FROM telemetry.reading WHERE serial = %s AND name = 'event_load'", SENDER) == MANY
     after, drained = cloud.db.execute(
         "SELECT extract(epoch FROM r.received_at - min(s.received_at)), "
@@ -111,6 +133,8 @@ def test_the_real_board_lost_nothing_either(cloud):
                      BOARD, CUT.stat().st_mtime - 10)
     assert hole and hole < 20
     assert not {"readings_lost", "readings_apart", "store_is_a_copy", "no_store"} & cloud.alarms(GATEWAY).keys()
+    assert cloud.operator.ask("PUT", "/sites/site-1/live", {"minutes": 0}) == ("done", None)
+    until(lambda: the_site(cloud)["live_until"] is None)
     for serial in (SENDER, NEW):
         cloud.db.execute("UPDATE platform.device SET site = NULL WHERE serial = %s", (serial,))
     until(lambda: on_the_list(cloud, SENDER) is False, timeout=LISTED_S)

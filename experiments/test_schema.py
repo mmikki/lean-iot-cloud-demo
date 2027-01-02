@@ -39,7 +39,7 @@ def test_only_a_releaser_may_ask_for_these(as_role, kind):
     assert as_role("demo_web", ASK, kind, "rita") == 1
 
 
-@pytest.mark.parametrize("kind", ["hold", "configure", "resolve", "readings"])
+@pytest.mark.parametrize("kind", ["hold", "configure", "resolve", "readings", "live"])
 def test_only_one_who_operates_may_ask_for_these(as_role, kind):
     with pytest.raises(errors.InsufficientPrivilege):
         as_role("demo_web", ASK, kind, "rita")

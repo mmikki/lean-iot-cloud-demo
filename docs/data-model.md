@@ -72,7 +72,7 @@ erDiagram
 ```
 
 Beside them, with no lines drawn: `maintenance_order`, a device's updates and restarts; `rollout`, an update of one or more devices, with `rollout_device`, those devices in their order, and `rollout_decision`, what a maintainer chose when it stopped; `fleet_hold`, each time that the whole fleet was held; `batch`, a change of many devices' access, with `batch_device`, those devices in their order; `release` and `release_file`, the signed firmware, one file for each kind of device and place in its flash; `ca` and `firmware_ca`, the CAs and which version trusts which, from which the view `device_ca` says who trusts whom; `alarm`, what people must see; `audit`,
-who did what; `presence`, connections and takeovers for the alarms, kept for a day; `restart`, the devices' starts, kept for a day; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
+who did what; `presence`, connections and takeovers for the alarms, kept for a day; `restart`, the devices' starts, kept for a day; `traffic`, how much each device sent today; `worker`, its sign of life, and since when it hears the devices; `telemetry.reading`; and `telemetry.health_report`, the newest 1,000 of each device
 ([health.md](health.md)). `device.health` is what the newest one says in one word.
 
 **When a device is quiet** ([quiet.py](../demo/quiet.py)): it hasn't been connected for 36 hours, or it is released and connected, has
@@ -105,6 +105,37 @@ have only its gateway's word.
 - **Two starts for the same reason** of a device that doesn't count them and has no health report.
 - **A new version that hangs at once,** on the emulated boards: it can't note anything, so the old one comes back and says `reset`. The
   update's result `went_back` tells it, and stops the rollout.
+
+### Unusual traffic
+
+[traffic.py](../demo/traffic.py) adds up what each device sends, once a minute. All of it counts, also what isn't valid.
+
+| Alarm | When | A site's gateway |
+|---|---|---|
+| `traffic_rate` | Over 5 messages or 16 KB a second, in each of 10 minutes in a row. "Over" after one calm minute | 5 times as much |
+| `traffic_day` | Over 50 MB in a day, by UTC | 5 times as much |
+| `unregistered` | It was connected for a minute, hasn't registered, and sends a reading, an event, a reply, a check or something for another device | The same |
+
+The client lets its application send 10 messages and 32 KB a second without end, so a loop there raises the first one. What comes
+through a gateway counts for the gateway and for the device behind it: so the crazy one is named. The pieces of an update that we ordered
+don't count.
+
+**They are alarms only.** A person decides, and holds the device on its page. Like any alarm, one on a device that a rollout has
+just updated stops the rollout.
+
+**The broker's own limit** is for each connection, and far above: 50 messages and 128 KB a second, and once a minute up to 3,000
+messages and 12 MB more, which a gateway needs after an outage. So about 100 messages or 330 KB a second can go on (measured: 91, and 290 KB). What is beyond it is **lost,
+not slowed down:** EMQX refuses a message with "quota exceeded" (0x97), and drops one with QoS 0 without a word. Its website says
+that it pauses the connection; 6.3.3 doesn't, and its own description in the image agrees. A device with the client's default limits never
+gets there. If yours may send more, raise the broker's limit first.
+
+**What they can't see:**
+
+- **A hostile device that stays just below:** 5 messages a second, or 50 MB in a day.
+- **One that has an order for an update** and asks for pieces without end, until the order's time is over, 90 minutes at most.
+- **One that sends within its first minute and then registers.** It may be an old message, which devices of release 0.7.0 or
+  earlier send too soon.
+- **Many connections without a valid certificate.** They end at the broker, before anybody has a name.
 
 All of it is the device's own word, so more than 10 devices in hostile hands can raise the fleet's alarm, and so stop a rollout until somebody
 continues it.
@@ -286,6 +317,7 @@ each 10 minutes, and drops one too many without an answer. So the cloud refuses 
 | Readings | 7 days, a setting |
 | Registrations | The newest 20 for each device |
 | Restarts | 1 day, and at most the newest 100 rows for each device |
+| How much a device sent | One row for each device: its last day with traffic |
 | Answered and expired commands, closed alarms | 30 days |
 | Finished batches | 1 year |
 | Finished rollouts with their orders, and finished restarts | 1 year |

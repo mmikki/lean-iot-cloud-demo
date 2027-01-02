@@ -31,6 +31,7 @@ from .restarts import Restarts
 from .rollout import Rollouts
 from .sites import Sites
 from .telemetry import TelemetrySink, readings
+from .traffic import Traffic
 from .watch import Watch
 from .watch import own as is_own
 
@@ -39,6 +40,7 @@ from .watch import own as is_own
 FIRST_CONFIG = {"telemetry": (1, {"enabled": True, "interval_s": 5})}
 COMMAND_RETRY_S = int(os.environ.get("COMMAND_RETRY_S", "10"))
 REFUSED_PAUSE_S = 60    # after `too_often`: the reference device has its whole share again by then
+UNREGISTERED_S = 60     # after connecting: what comes earlier may be from the connection before, or an old client's old message
 NO_REPORT_S = int(os.environ.get("NO_REPORT_S", "120"))
 KEEP_REGISTRATIONS = 20
 COMMAND_ID = re.compile(r"[A-Za-z0-9._:-]{1,32}", re.ASCII)
@@ -84,6 +86,7 @@ class Handlers:
         self.health = Health(db, alarm, self._health_interval, self.restarts.reported)
         self.quiet, self.changes = Quiet(db, alarm), Changes(db, alarm)
         self.watch = Watch(db, alarm, audit, self.narrow)
+        self.traffic = Traffic(db, alarm)
         self.sites = Sites(db, alarm, audit, self._cloud)
         self.orders, self.rollouts = Orders(db, alarm, audit), Rollouts(db, alarm, audit)
 
@@ -98,19 +101,22 @@ class Handlers:
         if len(parts) < 3 or parts[0] != "d2c" or not SERIAL.fullmatch(parts[1]):
             return []
         serial, parts, via = parts[1], parts[2:], None
-        rest = "/".join(parts)
+        rest, size = "/".join(parts), len(topic.encode()) + len(payload)
+        self.traffic.saw(serial, size)
         try:
             with self.db.transaction():
                 access = self._lock(serial)
                 if parts[0] == "fwd":
                     if access != "released":
                         return []   # held, it speaks for nobody
+                    self._has_registered(serial, rest)
                     if rest == "fwd/site/state":
                         return [s for d in self.sites.state(serial, payload) for s in self.tell_if_stored(d)]
                     if not self.sites.speaks_for(serial, parts[1:]):
                         return []
                     via, serial, parts = serial, parts[1], parts[2:]
                     rest = "/".join(parts)
+                    self.traffic.saw(serial, size)      # its own limit counts too: so a crazy one behind a gateway is named
                     access = self._lock(serial)
                 if access == "blocked":
                     return []       # on its way when it was shut out
@@ -120,12 +126,18 @@ class Handlers:
                     return self._config(serial, parts[1], payload)
                 if rest == "fw/get":
                     answer = piece(self.db, serial, payload)
-                    return [Send(*answer)] if answer else []
+                    if answer is None:
+                        return []
+                    for s in filter(None, (serial, via)):       # some hundreds in a row, for an update that we ordered
+                        self.traffic.saw(s, -size, -1)
+                    return [Send(*answer)]
                 if rest == "health":
                     self.health.report(serial, payload, self.now())
                     return []
                 if access != "released":
                     return []       # the broker refuses these; one may have been on its way
+                if via is None:
+                    self._has_registered(serial, rest)
                 if rest in ("telemetry", "event"):
                     self.sink.store(readings(serial, self._numbers(rest, payload), self.now()))
                 elif rest == "reply":
@@ -145,6 +157,13 @@ class Handlers:
                 alarm(self.db, serial, "invalid_message", f"{rest[:64]}: {e if isinstance(e, Invalid) else type(e).__name__}"
                       + (f", by {via}" if via else ""))
             return []
+
+    def _has_registered(self, serial: str, rest: str) -> None:
+        """A healthy device's application waits until its registration is answered, on each connection. One that doesn't is old,
+        broken, or not what it says. By our own clock, when we heard of each: one we missed is no alarm."""
+        if self.db.execute("SELECT connected_at < now() - make_interval(secs => %s) AND (registered_at >= connected_at) IS NOT "
+                           "TRUE FROM platform.device WHERE serial = %s", (UNREGISTERED_S, serial)).fetchone()[0]:
+            alarm(self.db, serial, "unregistered", f"it sent {rest[:200]}, and hasn't registered since it connected")
 
     def _numbers(self, rest: str, payload: bytes) -> dict:
         message = read_json(payload, 2048)
@@ -184,7 +203,8 @@ class Handlers:
             "(serial, req) DO UPDATE SET via = excluded.via, "
             "answer = CASE WHEN r.via IS DISTINCT FROM excluded.via THEN excluded.answer ELSE r.answer END RETURNING id",
             (serial, body["req"], Jsonb(body), answer, via)).fetchone()
-        self.db.execute("UPDATE platform.device SET registration = %s, online = true WHERE serial = %s", (row[0], serial))
+        self.db.execute("UPDATE platform.device SET registration = %s, registered_at = now(), online = true WHERE serial = %s",
+                        (row[0], serial))
         self.db.execute("DELETE FROM platform.registration WHERE serial = %s AND id <= (SELECT id FROM "
                         "platform.registration WHERE serial = %s ORDER BY id DESC OFFSET %s LIMIT 1)",
                         (serial, serial, KEEP_REGISTRATIONS))
@@ -406,7 +426,7 @@ class Handlers:
         with self.db.transaction():
             if connected:
                 self._lock(serial)
-                self.db.execute("UPDATE platform.device SET online = true WHERE serial = %s", (serial,))
+                self.db.execute("UPDATE platform.device SET online = true, connected_at = now() WHERE serial = %s", (serial,))
                 recent = self._count(serial, "connected", "5 minutes")
                 if recent > 10:
                     alarm(self.db, serial, "flapping", f"{recent} connections in 5 minutes")

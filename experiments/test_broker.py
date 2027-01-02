@@ -114,6 +114,37 @@ def test_blocked_is_refused_at_the_next_connection_and_can_be_undone(db):
     back.close()
 
 
+def sends(d, n, payload=b"x"):
+    """How many of `n` messages at once the broker takes, and how many it refuses as too many (0x97)."""
+    for _ in range(n):
+        d.c.publish("d2c/SN-1/telemetry", payload, 1)
+    answers = [d.event("pub", 20) for _ in range(n)]
+    assert set(answers) <= {0, 0x10, 0x97}, set(answers)        # 0x10: taken, and nobody listens
+    return n - answers.count(0x97), answers.count(0x97)
+
+
+def test_a_flood_is_refused_and_a_gateway_that_catches_up_is_not(db):
+    """EMQX doesn't slow a connection down, as its website says: it refuses messages, and with QoS 0 it drops them unsaid."""
+    access(db, "SN-1", "released")
+    access(db, "SN-2", "released")
+    d, other = Client("device-SN-1"), Client("device-SN-2")
+    # A minute's worth at once, which the demo's gateway may send after an outage (device/run_devices.py).
+    assert sends(d, 3000) == (3000, 0)
+    taken, refused = sends(d, 3000)
+    assert taken < 1500 and refused > 1500
+    assert other.pub("d2c/SN-2/telemetry")      # each connection has its own limit
+    d.close(), other.close()
+
+
+def test_a_flood_of_large_messages_is_refused_too(db):
+    access(db, "SN-1", "released")
+    d = Client("device-SN-1")
+    assert sends(d, 120, b"x" * 100_000) == (120, 0)
+    taken, refused = sends(d, 120, b"x" * 100_000)
+    assert taken < 60 and refused > 60
+    d.close()
+
+
 def test_the_worker_sees_who_comes_and_goes_and_a_clone(db):
     w = worker()
     assert w.sub("$SYS/brokers/+/clients/#")

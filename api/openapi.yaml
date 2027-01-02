@@ -1019,7 +1019,7 @@ components:
       properties:
         id: { type: integer }
         serial: { type: string, description: 'As claimed: it may be no device of ours. `*`: many devices at once, or for `certificate` the cloud itself. For `operator_limit`: `*` and the operator''s name' }
-        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state] }
+        kind: { enum: [unknown_device, serial_mismatch, invalid_message, clone, refused_publish, refused_subscribe, many_suspects, restarts, many_restarts, traffic_rate, traffic_day, unregistered, flapping, config_rejected, change_waits, no_report, quiet, certificate, rollout_stopped, update_failed, restart_failed, not_working, problem, no_health, commands_refused, operator_limit, not_its_device, site_list, no_site_state] }
         detail: { type: string }
         count: { type: integer }
         opened_at: { $ref: '#/components/schemas/Time' }

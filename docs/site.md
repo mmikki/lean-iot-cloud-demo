@@ -42,7 +42,7 @@ Three new programs, each in a container of its own with its own user and secrets
 
 | Part | Does | Can't |
 |---|---|---|
-| **Local broker** | Meets each board with mutual TLS, and lets it use its own topics only | Reach the cloud |
+| **Local broker** | Meets each board with mutual TLS, and lets it use its own topics only. A small program starts it and reads its log: [site_broker.py](../device/site_broker.py) | Reach the cloud |
 | **Gateway** | Carries topics between the local broker and the cloud. Writes the site's list to a file (`--site-dir`) | Be reached from the site's network, or change the local broker's rules |
 | **Site program** | Makes the local broker's rules from the list. Reports the site's state. In one file: [site_program.py](../device/site_program.py) | Reach any network |
 
@@ -76,10 +76,26 @@ Three new programs, each in a container of its own with its own user and secrets
 | Not there | Nothing: it can say nothing and hear nothing | Ended when it is taken off the list |
 
 - **Mosquitto's own plugin does it,** *dynamic security*, by messages from the site program. No restart, and only the board concerned loses its connection.
-- **A board that isn't on the list can still connect,** as Mosquitto accepts the certificate before the plugin is asked. It is mute and deaf then. The contract says "refused", and should say this instead (section 7).
+- **A board that isn't on the list can still connect,** as Mosquitto accepts the certificate before the plugin is asked. It is mute and deaf then. The contract says so too (section 5.5).
 - **Its subscriptions are granted all the same,** and nothing is delivered. A refused one keeps the client from registering for ten minutes, by its own rules. So a board that was plugged in too early would wait that long after its approval. Now it sends its registration again and again, at most five minutes apart, and the first one after the approval counts.
 - **The last list outlives everything:** the gateway's storage, the site program and the broker. After any restart the site program gives the broker the rules again. A list that can't be read changes nothing.
-- **Who is at the door** comes from the broker's own messages about connections. The site program keeps it in a file, as the broker says it only once.
+- **Who comes and goes, and whose messages are refused,** is in the broker's log. Mosquitto names a refused message only at the level `debug`, which never gets to its topics below `$SYS`. So `site_broker.py` reads the whole log beside the broker, and leaves what it adds up to in a file next to the socket. The debug lines go no further.
+- **The site program remembers who was there,** in a file of its own. A new start of the program or of the broker makes nobody look new, or gone.
+
+**What the site's state says**, besides the list in use (the contract, section 6):
+
+| Field | Here |
+|---|---|
+| `connected` | How many of the site's devices are connected to the local broker |
+| `refused` | Who is at the door |
+| `away` | Which devices of the site haven't been there for five minutes: those that never came first, then the longest away |
+| `denied` | How many messages of the site's devices the local broker refused since the program started, and whose the last were. One that isn't on the list is at the door, and isn't counted here |
+
+A state goes at once when somebody comes or goes, when one has been away for five minutes, and when a device has a message refused for the first time. Otherwise it goes every 15 minutes.
+
+**A message that is refused before its device's rule is in place is no fault.** After a restart of the local broker, a board can be back before the site program has given the broker the list, and one that is just being held may have a reading on its way. So a refusal counts only from a second after the device's last new rule. Without this, each power cut would raise an alarm about healthy boards.
+
+**A real gateway with much traffic needs another way than the debug log,** as that has several lines for each message. A plugin of its own in the broker could count.
 
 ## 5. In the cloud: the site service
 
@@ -120,6 +136,7 @@ All are on the gateway:
 | `not_its_device` | It spoke for a device that isn't of its site |
 | `site_list` | The site uses another list than ours, a minute after it could have ours. Or the list is larger than the gateway takes |
 | `no_site_state` | It is connected, and has said nothing of its site for 40 minutes |
+| `denied_at_site` | The local broker refused messages of the site's devices, by a topic that they may not use. It says how many, and whose the last were. As it is the gateway's word, nobody is held for it |
 
 `site_list` and `no_site_state` are marked "Over" when the site does what we want again, and stay until somebody closes them. If the same
 thing happens before that, the alarm is there again, with one more in its count.
@@ -137,23 +154,23 @@ One new operation moves a device to a site or away from it. It needs the release
 
 ## 6. What the cloud can't see
 
-- **Which boards are connected.** The site's state has only their number. So a board counts as connected while its gateway is, and the page shows when it was last heard. A command to a board that is unplugged isn't answered, and expires.
-- **What the local broker refuses.** A board that tries another's topic is stopped at the site. The cloud isn't told, so its automatic hold doesn't work for boards at a site.
-- **Two boards with one identity.** Directly, the cloud's broker sees that one pushes the other out, which is the alarm `clone`. At a site, only the local broker sees it.
+- **At once, which boards are connected.** A board counts as connected while its gateway is. The page **Sites** names those that haven't been there for five minutes. A command to a board that is unplugged isn't answered, and expires.
+- **What a refused message was.** A board that tries another's topic is stopped at the site. The cloud is told how many and whose, and raises an alarm. Its automatic hold needs more than a gateway's word, so it doesn't work for boards at a site.
+- **Two boards with one identity, as such.** Directly, the cloud's broker says that one pushes the other out, which is the alarm `clone`. At a site, the cloud sees only what follows: the one that was pushed out comes back after 5 to 10 minutes and registers again, and so on without end. The demo keeps each registration, and raises no alarm for it.
 
-[duties.md](duties.md) says it too, and the page shows how a device came and when it was last heard, not that it is connected.
+[duties.md](duties.md) says it too.
 
-## 7. What this asks of the contract
+## 7. What the contract got from this
 
-It is a draft, and the reference is there to find such things. **Proposed: collect them, and change the contract once,** in the client's repository before the store is built, as that step needs a new release anyway.
+It is a draft, and the reference is there to find such things. The client's release 0.10.0 has them all, and the demo uses them since 2027-01-02:
 
-| Found | Proposed |
+| Found | In the contract now |
 |---|---|
-| The architecture (9.4) says that the site reports devices that are on the list and never came. The contract has no field for them | `away`: at most 32 serial numbers, with since when, as `refused` has |
-| Refused messages of a listed device aren't reported | A count, and the last few serial numbers |
-| "Refused, and its connection ended" isn't what Mosquitto 2.0 can do for a device that isn't on the list | "It can say nothing and hear nothing. Its connection is ended when it is taken off" |
-| Nothing says how soon an approved device registers. If its subscription was refused, the client waits ten minutes | "Grant its subscriptions, and deliver nothing", and why |
-| A state that is sent when nobody listens is lost, as just after a restart of the local broker | "Send it again until the gateway has taken it". Mosquitto says so: reason code 16, no matching subscribers |
+| The architecture (9.4) says that the site reports devices that are on the list and never came. There was no field for them | `away` |
+| Refused messages of a listed device weren't reported | `denied` |
+| "Refused, and its connection ended" isn't what Mosquitto 2.0 can do for a device that isn't on the list | It can say nothing and hear nothing. Its connection ends when it is taken off |
+| Nothing said how soon an approved device registers. If its subscription was refused, the client waits ten minutes | Grant its subscriptions, and deliver nothing. Then it takes five minutes at most |
+| A state that is sent when nobody listens is lost, as just after a restart of the local broker | Send it again until somebody has taken it. Mosquitto says so: reason code 16, no matching subscribers |
 
 ## 8. What was tried
 
@@ -169,6 +186,7 @@ Before it was built, and the two about subscriptions and the cut link while buil
 | A subscription of a device that isn't listed, refused | The client doesn't register for ten minutes, also after it is put on the list, and on a new connection too |
 | The same, granted by a second, empty set of rules beside the plugin's | It hears nothing. Once it is on the list, its next registration passes |
 | With it all built: the gateway's link cut for 75 seconds, while a board sends a reading each second | None of 106 was lost. The 74 from the cut came within a second after it, with that time |
+| Two boards with one identity, the second a copy of `FW-0102` with its storage. The client's wait after it is pushed out was set to its least, 30 to 60 seconds, and is 5 to 10 minutes otherwise (2026-12-31) | They took turns. The cloud had four registrations within three minutes, each with a new request ID |
 | A socket in a volume, between two containers without a common network, each with its own user | Works, if whoever makes the socket lets others write to it. So the passwords at the local broker count, as they should |
 | The broker as Debian installs it, in a container on Ubuntu | It can't read its settings: the computer's own AppArmor rules for Mosquitto hold in the container too. A copy under another name works, as in the client's tests |
 
@@ -188,6 +206,7 @@ Each with the real firmware, `iotc-ref` and both brokers, if nothing else is sai
 | + | The site goes on with its last list | [site_alone.py](../tests/system/site_alone.py): the gateway is stopped and its storage deleted, and the local broker restarted. The site still holds one device, and lets another speak |
 | + | `stored` never comes before the list | `site_alone.py`: the site program is stopped, and a board released. It stays held until the program is back |
 | + | A device reaches nothing but its own topics at the site | `test_site.py`: `a_device_reaches_nothing_but_its_own` |
+| + | The cloud is told who isn't there, and of a refused message | `test_site.py`: `the_cloud_is_told_who_isnt_there`, `the_cloud_is_told_of_a_message_that_the_site_refused`. How the log is read: [test_site_broker.py](../tests/unit/test_site_broker.py) |
 
 Numbers 2 and 3 of the architecture's section 13 are the store's.
 
@@ -213,4 +232,4 @@ By the owner, on 2026-12-30:
 | 1 | Readings one by one until the store is there? | Yes. The site is useful to look at from the first day, and the rule goes away with the store |
 | 2 | Three containers, and not one? | Yes. Each program then has its own user and secrets, and no container needs more rights to start the others |
 | 3 | Moving a device to a site from the page, in this step? | Yes. Without it, `FW-0103` can only be refused, and never approved |
-| 4 | The contract's gaps now, or once before the store? | Once, before the store |
+| 4 | The contract's gaps now, or once before the store? | Once, before the store. Done in the client's release 0.10.0 |

@@ -104,6 +104,7 @@ The devices of a site reach the cloud through its gateway: [site.md](site.md).
 | SITE-6 | M | 5 | The site's own broker lets each device use only its own topics, and only what the last list allows, also without the gateway or the cloud. |
 | SITE-7 | M | 5 | The devices of the site have no way to the cloud but its gateway, and talk to no other gateway. |
 | SITE-8 | M | 5 | The page shows who waits at a site's door, and a releaser adds a device to the site or takes it away there. |
+| SITE-9 | M | 5 | The page shows which devices of a site haven't been there for five minutes. A message of theirs that the site's broker refuses raises an alarm. |
 
 ### Registration, commands and telemetry
 

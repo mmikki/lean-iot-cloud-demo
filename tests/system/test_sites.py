@@ -428,6 +428,36 @@ def test_a_site_that_says_nothing_any_more(cloud, site):
     assert again["count"] == 2
 
 
+def test_what_the_sites_broker_refused_is_an_alarm(cloud, site):
+    s = site()
+    g, b = s.gateway, s.boards[0]
+
+    def says(count, *last):
+        g.state(devices={"connected": 0, "denied": {"count": count} | ({"last": list(last)} if last else {})})
+        until(lambda: next(x for x in cloud.operator("GET", "/sites?limit=200")[1] if x["name"] == s.name)["denied"]
+              == {"count": count, "last": list(last)})
+        return cloud.alarms(g.serial).get("denied_at_site", {"count": 0, "detail": ""})
+    assert says(0)["count"] == 0
+    a = says(3, b.serial)
+    assert a["count"] == 1 and "refused 3 messages" in a["detail"] and b.serial in a["detail"]
+    assert says(3, b.serial)["count"] == 1          # the same again
+    a = says(5, b.serial)
+    assert a["count"] == 2 and "refused 2 messages" in a["detail"]
+    assert says(0)["count"] == 2                    # the site's program started again
+    assert "refused 1 messages" in says(1, b.serial)["detail"]
+    # Its gateway's word: nobody is held for it.
+    assert seen(cloud, g.serial)["access"] == "released" and not cloud.alarms(b.serial)
+
+
+def test_the_page_can_show_who_isnt_there(cloud, site):
+    s = site()
+    s.gateway.state(devices={"connected": 0, "away": [{"serial": "T-NEVER"}, {"serial": s.boards[0].serial, "last_s": 7200}],
+                             "away_more": 3})
+    got = until(lambda: next(x for x in cloud.operator("GET", "/sites?limit=200")[1] if x["name"] == s.name and x["away_more"]))
+    assert [(a["serial"], a["last_at"] is None) for a in got["away"]] == [("T-NEVER", True), (s.boards[0].serial, False)]
+    assert got["denied"] is None                    # it can't tell
+
+
 @pytest.mark.parametrize("rest, body", [
     ("site/state", b"{}"), ("site/state", dcbor.encode({"v": 2, "at": None, "list": None, "devices": {"connected": 0}})),
     ("site/state", dcbor.encode([1])), ("site/state", b"\xa0" * 20000), ("site/batch", dcbor.encode({"v": 1})), ("site", b""),

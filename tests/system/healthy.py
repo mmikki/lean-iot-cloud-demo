@@ -12,3 +12,9 @@ def test_no_healthy_device_was_held(cloud):
     assert cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'refused_publish' AND serial LIKE 'DEMO-%%'")
     assert not cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'refused_subscribe' "
                          "AND serial ~ '^(DEMO|FW|MODEL|GW)-'")
+
+
+def test_no_board_of_the_site_was_said_to_be_faulty(cloud):
+    """Its broker was started again several times, and refuses everything until the site's program has given it the rules."""
+    assert not cloud.one("SELECT count(*) FROM platform.alarm WHERE kind = 'denied_at_site' AND detail LIKE '%%FW-%%'")
+    assert cloud.one("SELECT body->'devices'->'denied'->>'count' FROM platform.site_state WHERE gateway = 'GW-0001'") == "0"

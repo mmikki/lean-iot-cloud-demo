@@ -182,8 +182,7 @@ def site(manufacturer, gateways) -> None:
     control = "$CONTROL/dynamic-security/v1"
     may = {"forwarder": [("subscribePattern", "d2c/#"), ("publishClientReceive", "d2c/#"), ("publishClientSend", "c2d/#")],
            "program": [("publishClientSend", control), ("publishClientSend", "d2c/site/state"),
-                       *((kind, topic) for kind in ("subscribePattern", "publishClientReceive")
-                         for topic in (f"{control}/response", "$SYS/broker/log/#"))]}
+                       ("subscribePattern", f"{control}/response"), ("publishClientReceive", f"{control}/response")]}
 
     def client(who: str) -> dict:
         salt, rounds = secrets.token_bytes(12), 101         # of a random password, so few are enough

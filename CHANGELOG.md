@@ -11,6 +11,9 @@ is listed under "Unreleased", and so is each move to a new release of
 
 ## [Unreleased]
 
+- **A site says who isn't there, and what it refused.** The page **Sites** and `GET /sites` name the site's devices that
+  haven't been at its broker for five minutes. A message that the broker refused, as the device may not use its topic, is the
+  new alarm `denied_at_site` on the gateway. For an existing installation: `./demo.sh down`, `./demo.sh images` and `./demo.sh up`.
 - **Unusual traffic is an alarm** ([docs/data-model.md](docs/data-model.md#unusual-traffic)): `traffic_rate` for a device that sends over 5
   messages or 16 KB a second for 10 minutes, `traffic_day` for over 50 MB in a day, and `unregistered` for one that sends before it has
   registered. Nobody is held for it: a person decides. And the broker now refuses what is far beyond, for each connection. **An
